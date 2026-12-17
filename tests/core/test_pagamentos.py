@@ -1,8 +1,12 @@
 """Testes da interpretação dos conteúdos de pagamento do core."""
 
+import socket
+from decimal import Decimal
+from unittest.mock import Mock
+
 import pytest
 
-from src.core.conteudos.pix import ler_campos_emv
+from src.core.conteudos.pix import interpretar_pix, ler_campos_emv
 
 # Os CRCs estão escritos à mão, pois calculá-los aqui repetiria o código testado.
 
@@ -86,3 +90,110 @@ def test_campos_emv_recusados(texto: str) -> None:
 )
 def test_campos_emv_recusados_mesmo_com_crc_correto(texto: str) -> None:
     assert ler_campos_emv(texto) is None
+
+
+INICIO_PIX = "00020126180014br.gov.bcb.pix5303986"
+
+
+def ler_pix(texto: str) -> tuple[str, str, Decimal | None] | None:
+    """Interpreta o Pix e devolve os campos, pois o modelo esconde o conteúdo no repr."""
+    dados = interpretar_pix(texto)
+    return dados and (dados.recebedor, dados.cidade, dados.valor)
+
+
+def test_pix_do_banco_central() -> None:
+    assert ler_pix(PIX) == ("Fulano de Tal", "BRASILIA", None)
+
+
+@pytest.mark.parametrize(
+    ("texto", "valor"),
+    [
+        pytest.param(f"{INICIO_PIX}5402105903Ana6004Vila6304C2CB", Decimal("10"), id="inteiro"),
+        pytest.param(
+            f"{INICIO_PIX}540410.55903Ana6004Vila630435E2", Decimal("10.5"), id="uma_casa"
+        ),
+        pytest.param(
+            f"{INICIO_PIX}54071234.565903Ana6004Vila6304DC38", Decimal("1234.56"), id="duas_casas"
+        ),
+        pytest.param(f"{INICIO_PIX}540105903Ana6004Vila6304B356", None, id="zero"),
+        pytest.param(f"{INICIO_PIX}54040.005903Ana6004Vila6304B14F", None, id="zero_com_casas"),
+    ],
+)
+def test_pix_le_o_valor(texto: str, valor: Decimal | None) -> None:
+    assert ler_pix(texto) == ("Ana", "Vila", valor)
+
+
+@pytest.mark.parametrize(
+    "texto",
+    [
+        pytest.param(f"{INICIO_PIX}5903Ana6004Vila6304B489", id="campo_26"),
+        pytest.param("00020151180014br.gov.bcb.pix53039865903Ana6004Vila63044180", id="campo_51"),
+        pytest.param("00020126180014BR.GOV.BCB.PIX53039865903Ana6004Vila630445D5", id="maiusculas"),
+        pytest.param(
+            "00020126160012exemplo.test27180014br.gov.bcb.pix53039865903Ana6004Vila63049499",
+            id="depois_de_outro_arranjo",
+        ),
+        pytest.param(
+            "0002012603abc27180014br.gov.bcb.pix53039865903Ana6004Vila63044663",
+            id="depois_de_conta_malformada",
+        ),
+        pytest.param("00020126180014br.gov.bcb.pix5903Ana6004Vila6304480A", id="moeda_ausente"),
+        pytest.param(f"{INICIO_PIX}5905 Ana 6006 Vila 63040609", id="espacos_nas_pontas"),
+    ],
+)
+def test_pix_aceito(texto: str) -> None:
+    assert ler_pix(texto) == ("Ana", "Vila", None)
+
+
+def test_pix_com_acentos() -> None:
+    texto = f"{INICIO_PIX}5914José Conceição6009São Paulo630452B6"
+    assert ler_pix(texto) == ("José Conceição", "São Paulo", None)
+
+
+def test_pix_dinamico_nunca_acessa_a_rede(monkeypatch: pytest.MonkeyPatch) -> None:
+    acesso = Mock(side_effect=AssertionError("O core tentou acessar a rede."))
+    for nome in ("socket", "create_connection", "getaddrinfo", "gethostbyname"):
+        monkeypatch.setattr(socket, nome, acesso)
+
+    texto = "00020126420014br.gov.bcb.pix2520exemplo.test/pix/abc53039865903Ana6004Vila6304BDB3"
+    assert ler_pix(texto) == ("Ana", "Vila", None)
+    acesso.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "texto",
+    [
+        pytest.param("texto comum", id="texto"),
+        pytest.param(f"{PIX_SEM_CRC}63041D3E", id="crc_errado"),
+        pytest.param(
+            "00020126160012exemplo.test53039865903Ana6004Vila63047B46", id="sem_identificador"
+        ),
+        pytest.param(
+            "00020125180014br.gov.bcb.pix53039865903Ana6004Vila6304F28E", id="so_no_campo_25"
+        ),
+        pytest.param(
+            "00020152180014br.gov.bcb.pix53039865903Ana6004Vila63040787", id="so_no_campo_52"
+        ),
+        pytest.param(
+            "00020126180114br.gov.bcb.pix53039865903Ana6004Vila6304DE03", id="em_outro_subcampo"
+        ),
+        pytest.param(f"{INICIO_PIX}6004Vila6304F7B7", id="recebedor_ausente"),
+        pytest.param(f"{INICIO_PIX}59006004Vila63044E34", id="recebedor_vazio"),
+        pytest.param(f"{INICIO_PIX}5902  6004Vila6304CC4D", id="recebedor_so_com_espacos"),
+        pytest.param(f"{INICIO_PIX}5903Ana6304E154", id="cidade_ausente"),
+        pytest.param(f"{INICIO_PIX}5903Ana60006304C513", id="cidade_vazia"),
+        pytest.param(f"{INICIO_PIX}5903Ana6002  630407B6", id="cidade_so_com_espacos"),
+        pytest.param(f"{INICIO_PIX}540510,505903Ana6004Vila63047A1F", id="valor_com_virgula"),
+        pytest.param(f"{INICIO_PIX}5402-55903Ana6004Vila630407B4", id="valor_negativo"),
+        pytest.param(f"{INICIO_PIX}54031e35903Ana6004Vila63044ECB", id="valor_com_expoente"),
+        pytest.param(f"{INICIO_PIX}5403.505903Ana6004Vila63047769", id="valor_sem_inteiros"),
+        pytest.param(f"{INICIO_PIX}540310.5903Ana6004Vila63045CA8", id="valor_sem_centavos"),
+        pytest.param(f"{INICIO_PIX}54051.2345903Ana6004Vila630489E7", id="valor_com_tres_casas"),
+        pytest.param(f"{INICIO_PIX}54005903Ana6004Vila6304E3CB", id="valor_vazio"),
+        pytest.param(
+            "00020126180014br.gov.bcb.pix53038405903Ana6004Vila6304CC36", id="outra_moeda"
+        ),
+    ],
+)
+def test_pix_recusado(texto: str) -> None:
+    assert ler_pix(texto) is None
