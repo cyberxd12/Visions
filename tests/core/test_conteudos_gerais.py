@@ -5,6 +5,7 @@ import socket
 import pytest
 
 from src.core.conteudos.link import interpretar_link
+from src.core.conteudos.wifi import interpretar_wifi
 
 ROTULO_63 = "a" * 63
 
@@ -131,3 +132,107 @@ def test_link_nunca_acessa_a_rede(monkeypatch: pytest.MonkeyPatch) -> None:
     for endereco in ("https://exemplo.test/a", "https://faß.de", "http://192.0.2.10"):
         assert ler_link(endereco) is not None
     assert acessos == []
+
+
+def ler_wifi(texto: str) -> tuple[str, str | None, str | None] | None:
+    """Interpreta o Wi-Fi e devolve os campos, pois o modelo esconde o conteúdo no repr."""
+    dados = interpretar_wifi(texto)
+    return dados and (dados.rede, dados.seguranca, dados.senha)
+
+
+@pytest.mark.parametrize(
+    ("texto", "campos"),
+    [
+        pytest.param(
+            "WIFI:T:WPA;S:MinhaRede;P:senha;;", ("MinhaRede", "WPA", "senha"), id="completo"
+        ),
+        pytest.param(
+            "WIFI:P:senha;S:MinhaRede;T:WPA;;", ("MinhaRede", "WPA", "senha"), id="outra_ordem"
+        ),
+        pytest.param(
+            "wifi:t:WPA;s:MinhaRede;p:senha;;", ("MinhaRede", "WPA", "senha"), id="minusculas"
+        ),
+        pytest.param("WIFI:T:WEP;S:a;P:b;;", ("a", "WEP", "b"), id="wep"),
+        pytest.param("WIFI:T:SAE;S:a;P:b;;", ("a", "SAE", "b"), id="sae"),
+        pytest.param("WIFI:T:WPA;S:Café São;P:maçã;;", ("Café São", "WPA", "maçã"), id="acentos"),
+        pytest.param("WIFI:T:WPA;S:a;P:b", ("a", "WPA", "b"), id="sem_final"),
+        pytest.param("\r\n WIFI:T:WPA;S:a;P:b;;\r\n", ("a", "WPA", "b"), id="quebras_nas_pontas"),
+        pytest.param("WIFI:T:WPA;S:a;P:b\r\n", ("a", "WPA", "b"), id="quebra_apos_a_senha"),
+        pytest.param("WIFI:T:WPA;S:a;P:b;H:true;;", ("a", "WPA", "b"), id="campo_extra"),
+        pytest.param("WIFI:S:a; P:b;;", ("a", None, "b"), id="espaco_entre_campos"),
+        pytest.param("WIFI:S:a;  ;P:b;;", ("a", None, "b"), id="trecho_so_com_espacos"),
+    ],
+)
+def test_wifi_aceito(texto: str, campos: tuple[str, str | None, str | None]) -> None:
+    assert ler_wifi(texto) == campos
+
+
+@pytest.mark.parametrize(
+    ("escrito", "lido"),
+    [
+        pytest.param(r"a\;b", "a;b", id="ponto_e_virgula"),
+        pytest.param(r"a\,b", "a,b", id="virgula"),
+        pytest.param(r"a\:b", "a:b", id="dois_pontos"),
+        pytest.param(r"a\"b", 'a"b', id="aspas"),
+        pytest.param(r"a\\b", r"a\b", id="barra_invertida"),
+        pytest.param(r"a\\\;b", r"a\;b", id="barra_e_ponto_e_virgula"),
+        pytest.param(r"a\\", "a\\", id="barra_no_fim"),
+        pytest.param("a:b", "a:b", id="dois_pontos_sem_escape"),
+        pytest.param('"a b"', "a b", id="par_de_aspas_externo"),
+        pytest.param(r'"a\"b"', 'a"b', id="aspas_escapadas_entre_aspas"),
+        pytest.param(r"\"a\"", '"a"', id="aspas_escapadas_nas_pontas"),
+        pytest.param('"a', '"a', id="aspa_unica_no_inicio"),
+        pytest.param('a"', 'a"', id="aspa_unica_no_fim"),
+        pytest.param('"', '"', id="so_uma_aspa"),
+        pytest.param(r'"a\"', '"a"', id="aspa_final_escapada"),
+        pytest.param("  a  b  ", "  a  b  ", id="espacos"),
+    ],
+)
+def test_wifi_le_o_valor_do_nome_e_da_senha(escrito: str, lido: str) -> None:
+    assert ler_wifi(f"WIFI:T:WPA;S:{escrito};P:{escrito};;") == (lido, "WPA", lido)
+
+
+def test_wifi_preserva_espaco_no_fim_da_senha_sem_ponto_e_virgula() -> None:
+    assert ler_wifi("WIFI:T:WPA;S:a;P:senha ") == ("a", "WPA", "senha ")
+
+
+@pytest.mark.parametrize(
+    "seguranca",
+    [
+        pytest.param("T:nopass;", id="nopass"),
+        pytest.param("T:NOPASS;", id="nopass_maiusculo"),
+        pytest.param("T:;", id="vazia"),
+        pytest.param("", id="ausente"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("campo_senha", "senha"),
+    [
+        pytest.param("P:;", None, id="senha_vazia"),
+        pytest.param("", None, id="sem_senha"),
+        pytest.param("P:senha;", "senha", id="com_senha"),
+    ],
+)
+def test_wifi_de_rede_aberta(seguranca: str, campo_senha: str, senha: str | None) -> None:
+    assert ler_wifi(f"WIFI:{seguranca}S:MinhaRede;{campo_senha};") == ("MinhaRede", None, senha)
+
+
+@pytest.mark.parametrize(
+    "texto",
+    [
+        pytest.param("", id="vazio"),
+        pytest.param("texto comum", id="texto"),
+        pytest.param("WIFI:", id="so_prefixo"),
+        pytest.param("WIFI:;;", id="sem_campos"),
+        pytest.param("WIFI:T:WPA;P:senha;;", id="sem_rede"),
+        pytest.param("WIFI:T:WPA;S:;P:senha;;", id="rede_vazia"),
+        pytest.param('WIFI:T:WPA;S:"";P:senha;;', id="rede_vazia_entre_aspas"),
+        pytest.param("WIFI:S:a;S:b;;", id="rede_repetida"),
+        pytest.param("WIFI:S:a; s:b;;", id="rede_repetida_em_minuscula"),
+        pytest.param("WIFI:S:a;P:b;P:c;;", id="senha_repetida"),
+        pytest.param("WIFI:S:a;senha;;", id="trecho_sem_dois_pontos"),
+        pytest.param("WIFI:S:a;P:senha\\", id="barra_solta_no_fim"),
+    ],
+)
+def test_wifi_recusado(texto: str) -> None:
+    assert ler_wifi(texto) is None
