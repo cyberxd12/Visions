@@ -1,0 +1,10 @@
+# Ambientes e dependências locais
+.venv/
+node_modules/
+__pycache__/
+dist/
+
+# Variáveis de ambiente (só o modelo é versionado)
+.env
+.env.*
+!.env.example

@@ -1,0 +1,11 @@
+# Aplicação
+fastapi==0.168.2
+pydantic-settings==2.16.4
+python-multipart==0.0.36
+zxing-cpp==3.2.2
+pillow==13.0.0
+
+# Testes e desenvolvimento local
+pytest==9.2.0
+httpx2==2.18.1
+uvicorn==0.58.0
