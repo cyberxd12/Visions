@@ -6,6 +6,7 @@ from unittest.mock import Mock
 
 import pytest
 
+from src.core.conteudos.boleto import interpretar_boleto
 from src.core.conteudos.pix import interpretar_pix, ler_campos_emv
 
 # Os CRCs estão escritos à mão, pois calculá-los aqui repetiria o código testado.
@@ -197,3 +198,79 @@ def test_pix_dinamico_nunca_acessa_a_rede(monkeypatch: pytest.MonkeyPatch) -> No
 )
 def test_pix_recusado(texto: str) -> None:
     assert ler_pix(texto) is None
+
+
+# As linhas e os dígitos também estão escritos à mão, pelo mesmo motivo dos CRCs.
+BOLETO = "00193373700000001000500940144816060680935031"
+LINHA_BOLETO = "00190500954014481606906809350314337370000000100"
+
+
+def ler_boleto(texto: str) -> tuple[str, str | None] | None:
+    """Interpreta o boleto e devolve os campos, pois o modelo esconde o conteúdo no repr."""
+    dados = interpretar_boleto(texto)
+    return dados and (dados.codigo, dados.linha_digitavel)
+
+
+@pytest.mark.parametrize(
+    ("codigo", "linha"),
+    [
+        pytest.param(BOLETO, LINHA_BOLETO, id="referencia"),
+        pytest.param(
+            "99991123400000150751234567890123456789000005",
+            "99991234596789012345767890000051112340000015075",
+            id="resto_0_no_digito_geral",
+        ),
+        pytest.param(
+            "99991123400000150751234567890123456789000014",
+            "99991234596789012345767890000143112340000015075",
+            id="resto_1_no_digito_geral",
+        ),
+        pytest.param(
+            "99998123400000150751234567890123456789000001",
+            "99991234596789012345767890000010812340000015075",
+            id="digito_0_no_terceiro_campo",
+        ),
+    ],
+)
+def test_boleto_bancario_com_linha_digitavel(codigo: str, linha: str) -> None:
+    assert ler_boleto(codigo) == (codigo, linha)
+
+
+def test_boleto_ignora_espacos_e_quebras_nas_pontas() -> None:
+    assert ler_boleto(f" \r\n\t{BOLETO} \r\n") == (BOLETO, LINHA_BOLETO)
+
+
+@pytest.mark.parametrize(
+    "codigo",
+    [
+        pytest.param("00194373700000001000500940144816060680935031", id="digito_geral_errado"),
+        # O dígito correto é 1, pois 11 - resto dá 10.
+        pytest.param("99990123400000150751234567890123456789000014", id="digito_geral_0"),
+        pytest.param("00193373700000001000500940144816060680935032", id="outro_digito_alterado"),
+    ],
+)
+def test_boleto_com_digito_que_nao_confere_fica_sem_linha(codigo: str) -> None:
+    assert ler_boleto(codigo) == (codigo, None)
+
+
+def test_conta_de_consumo_fica_sem_linha() -> None:
+    # O dígito geral confere pela regra bancária, que não vale para contas de consumo.
+    codigo = "89998123400000150751234567890123456789000003"
+    assert ler_boleto(codigo) == (codigo, None)
+
+
+@pytest.mark.parametrize(
+    "texto",
+    [
+        pytest.param("", id="vazio"),
+        pytest.param("texto comum", id="texto"),
+        pytest.param("0019337370000000100050094014481606068093503", id="43_digitos"),
+        pytest.param("001933737000000010005009401448160606809350310", id="45_digitos"),
+        pytest.param("0019337370000000100050A940144816060680935031", id="letra_no_meio"),
+        pytest.param("0019337370000000100050 0940144816060680935031", id="espaco_no_meio"),
+        pytest.param("001933737000000010005009401448160606809350\u06631", id="digito_unicode"),
+        pytest.param(LINHA_BOLETO, id="linha_digitavel"),
+    ],
+)
+def test_boleto_recusado(texto: str) -> None:
+    assert ler_boleto(texto) is None
