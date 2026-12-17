@@ -253,9 +253,68 @@ def test_boleto_com_digito_que_nao_confere_fica_sem_linha(codigo: str) -> None:
     assert ler_boleto(codigo) == (codigo, None)
 
 
-def test_conta_de_consumo_fica_sem_linha() -> None:
-    # O dígito geral confere pela regra bancária, que não vale para contas de consumo.
-    codigo = "89998123400000150751234567890123456789000003"
+@pytest.mark.parametrize(
+    ("codigo", "linha"),
+    [
+        pytest.param(
+            "84670000001435900240200240500024384221010811",
+            "846700000017435900240209024050002435842210108119",
+            id="modulo_10_terceiro_digito_6",
+        ),
+        pytest.param(
+            "83620000000667800481001809756573100158963608",
+            "836200000005667800481000180975657313001589636081",
+            id="modulo_10_outra_referencia",
+        ),
+        pytest.param(
+            "82750000001507512345678901234567890123456789",
+            "827500000019507512345673890123456786901234567898",
+            id="modulo_10_terceiro_digito_7",
+        ),
+        pytest.param(
+            "85820000000572503282035607082021053959190446",
+            "858200000007572503282030560708202107539591904460",
+            id="modulo_11_terceiro_digito_8",
+        ),
+        pytest.param(
+            "81900000001507512345678901234567890123456789",
+            "819000000010507512345677890123456785901234567894",
+            id="modulo_11_terceiro_digito_9",
+        ),
+        pytest.param(
+            "82800000001500812345678901234567890123456789",
+            "828000000010500812345675890123456785901234567894",
+            id="resto_0_no_digito_geral",
+        ),
+        pytest.param(
+            "82900000001500012345678901234567890123456789",
+            "829000000018500012345670890123456785901234567894",
+            id="resto_1_no_digito_geral",
+        ),
+    ],
+)
+def test_conta_de_consumo_com_linha_digitavel(codigo: str, linha: str) -> None:
+    assert ler_boleto(codigo) == (codigo, linha)
+
+
+@pytest.mark.parametrize(
+    "codigo",
+    [
+        # Nos dois primeiros, o dígito geral confere só pelo módulo que não se aplica.
+        pytest.param(
+            "84600000001435900240200240500024384221010811", id="digito_geral_errado_no_modulo_10"
+        ),
+        pytest.param(
+            "85810000000572503282035607082021053959190446", id="digito_geral_errado_no_modulo_11"
+        ),
+        pytest.param("84670000001435900240200240500024384221010812", id="outro_digito_alterado"),
+        # Nos dois seguintes, o dígito geral confere tanto em módulo 10 quanto em módulo 11.
+        pytest.param("82070000001500312345678901234567890123456789", id="terceiro_digito_0"),
+        pytest.param("82520000001500712345678901234567890123456789", id="terceiro_digito_5"),
+        pytest.param("82881234000000150861234567890123456789012345", id="so_pela_regra_bancaria"),
+    ],
+)
+def test_conta_de_consumo_invalida_fica_sem_linha(codigo: str) -> None:
     assert ler_boleto(codigo) == (codigo, None)
 
 
