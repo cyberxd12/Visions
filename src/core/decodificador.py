@@ -1,11 +1,12 @@
-"""Abertura segura das imagens enviadas, que ficam somente em memória."""
+"""Abertura segura das imagens enviadas e leitura dos códigos, somente em memória."""
 
 from io import BytesIO
 
+import zxingcpp
 from PIL import Image, ImageOps
 
-from src.config.constants import LIMITE_PIXELS_IMAGEM, TipoImagem
-from src.core.modelos import ErroImagemInvalida
+from src.config.constants import LIMITE_PIXELS_IMAGEM, FormatoCodigo, TipoImagem
+from src.core.modelos import CodigoDecodificado, ErroImagemInvalida
 
 # O Pillow identifica os formatos pelo subtipo MIME em maiúsculas.
 _FORMATOS_PILLOW = tuple(tipo.value.removeprefix("image/").upper() for tipo in TipoImagem)
@@ -15,6 +16,35 @@ _ERROS_PILLOW = (OSError, SyntaxError, ValueError, Image.DecompressionBombError)
 
 _MENSAGEM_IMAGEM_INVALIDA = "O arquivo não é uma imagem válida ou está em um formato não aceito."
 _MENSAGEM_IMAGEM_GRANDE = "A imagem tem dimensões maiores que o permitido."
+
+# As chaves também definem os formatos pedidos na leitura.
+_FORMATOS_ZXING = {
+    zxingcpp.BarcodeFormat.QRCode: FormatoCodigo.QR_CODE,
+    zxingcpp.BarcodeFormat.EAN13: FormatoCodigo.EAN_13,
+    zxingcpp.BarcodeFormat.EAN8: FormatoCodigo.EAN_8,
+    zxingcpp.BarcodeFormat.UPCA: FormatoCodigo.UPC_A,
+    zxingcpp.BarcodeFormat.UPCE: FormatoCodigo.UPC_E,
+    zxingcpp.BarcodeFormat.ITF: FormatoCodigo.ITF,
+    zxingcpp.BarcodeFormat.Code128: FormatoCodigo.CODE_128,
+    zxingcpp.BarcodeFormat.Code39: FormatoCodigo.CODE_39,
+}
+
+
+def decodificar_imagem(conteudo: bytes) -> list[CodigoDecodificado]:
+    """Lê os códigos da imagem, sem remover repetidos.
+
+    A biblioteca, porém, pode fundir códigos de barras iguais e próximos.
+
+    Devolve lista vazia se não houver código e gera `ErroImagemInvalida` se o
+    conteúdo não puder ser lido como imagem aceita.
+    """
+    codigos = zxingcpp.read_barcodes(
+        abrir_imagem(conteudo),
+        formats=tuple(_FORMATOS_ZXING),
+        # O modo padrão troca caracteres de controle por marcas como "<LF>".
+        text_mode=zxingcpp.TextMode.Plain,
+    )
+    return [_converter_codigo(codigo) for codigo in codigos]
 
 
 def abrir_imagem(conteudo: bytes) -> Image.Image:
@@ -48,3 +78,20 @@ def _aplicar_fundo_branco(imagem: Image.Image) -> Image.Image:
     imagem_rgba = imagem.convert("RGBA")
     fundo = Image.new("RGBA", imagem.size, "white")
     return Image.alpha_composite(fundo, imagem_rgba)
+
+
+def _converter_codigo(codigo: zxingcpp.Barcode) -> CodigoDecodificado:
+    """Converte o código da biblioteca, com os dígitos impressos no caso de UPC."""
+    # Variantes, como Micro QR Code e ITF-14, só são reconhecidas pela família. Em EAN e
+    # UPC a família é a mesma para todos, e por isso o formato exato vem primeiro.
+    formato = _FORMATOS_ZXING.get(codigo.format) or _FORMATOS_ZXING[codigo.symbology]
+
+    if formato is FormatoCodigo.UPC_E:
+        # O texto vem expandido para 13 dígitos.
+        return CodigoDecodificado(codigo.extra["UPCE"], formato)
+
+    # UPC-A é um EAN-13 iniciado por 0, e a biblioteca o devolve assim.
+    if formato in (FormatoCodigo.EAN_13, FormatoCodigo.UPC_A) and codigo.text.startswith("0"):
+        return CodigoDecodificado(codigo.text[1:], FormatoCodigo.UPC_A)
+
+    return CodigoDecodificado(codigo.text, formato)
