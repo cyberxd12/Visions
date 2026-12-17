@@ -4,6 +4,7 @@ import socket
 
 import pytest
 
+from src.core.conteudos.contato import interpretar_contato
 from src.core.conteudos.link import interpretar_link
 from src.core.conteudos.wifi import interpretar_wifi
 
@@ -236,3 +237,152 @@ def test_wifi_de_rede_aberta(seguranca: str, campo_senha: str, senha: str | None
 )
 def test_wifi_recusado(texto: str) -> None:
     assert ler_wifi(texto) is None
+
+
+def ler_contato(texto: str) -> tuple[str | None, tuple[str, ...], tuple[str, ...]] | None:
+    """Interpreta o contato e devolve os campos, pois o modelo esconde o conteúdo no repr."""
+    dados = interpretar_contato(texto)
+    return dados and (dados.nome, dados.telefones, dados.emails)
+
+
+def montar_cartao(*linhas: str) -> str:
+    """Envolve as linhas com o início e o fim de um vCard."""
+    return "\n".join(("BEGIN:VCARD", "VERSION:3.0", *linhas, "END:VCARD"))
+
+
+CARTAO_COMPLETO = montar_cartao(
+    "N:Conceição;João;;;",
+    "FN:João Conceição",
+    "TEL;TYPE=CELL:+5511900000000",
+    "EMAIL;TYPE=INTERNET:joao@exemplo.test",
+)
+
+
+@pytest.mark.parametrize(
+    "texto",
+    [
+        pytest.param(CARTAO_COMPLETO, id="quebra_lf"),
+        pytest.param(CARTAO_COMPLETO.replace("\n", "\r\n"), id="quebra_crlf"),
+        pytest.param(CARTAO_COMPLETO.replace("\n", "\r"), id="quebra_cr"),
+        pytest.param(CARTAO_COMPLETO.removesuffix("\nEND:VCARD"), id="sem_end"),
+        pytest.param("\r\n\n" + CARTAO_COMPLETO, id="quebras_antes_do_begin"),
+        pytest.param(
+            "begin:vcard\nversion:3.0\nfn:João Conceição\ntel;type=cell:+5511900000000\n"
+            "email:joao@exemplo.test\nend:vcard",
+            id="minusculas",
+        ),
+    ],
+)
+def test_contato_completo(texto: str) -> None:
+    assert ler_contato(texto) == ("João Conceição", ("+5511900000000",), ("joao@exemplo.test",))
+
+
+@pytest.mark.parametrize(
+    ("linha", "nome"),
+    [
+        pytest.param("FN:Mar\n ia", "Maria", id="dobra_com_espaco"),
+        pytest.param("FN:Mar\n\tia", "Maria", id="dobra_com_tabulacao"),
+        pytest.param("FN:Maria\n  Silva", "Maria Silva", id="dobra_mantem_o_segundo_espaco"),
+        pytest.param("FN:Maria\n\t Silva", "Maria Silva", id="dobra_mantem_espaco_apos_tabulacao"),
+        pytest.param("FN:Maria Silva\nN:Souza;Ana;;;", "Maria Silva", id="fn_antes_de_n"),
+        pytest.param("N:Souza;Ana;;;\nFN:Maria Silva", "Maria Silva", id="fn_depois_de_n"),
+        pytest.param("N:Silva;Ana;Clara;Dra.;Filha", "Dra. Ana Clara Silva Filha", id="n_completo"),
+        pytest.param("N:Silva;Ana;;;", "Ana Silva", id="n_com_partes_vazias"),
+        pytest.param("N:;Ana;;;", "Ana", id="n_sem_sobrenome"),
+        pytest.param("N:Silva", "Silva", id="n_so_com_sobrenome"),
+        pytest.param(r"N:Silva\;Souza;Ana;;;", "Ana Silva;Souza", id="n_com_escape"),
+        pytest.param(r"FN:Silva\, Ana", "Silva, Ana", id="virgula"),
+        pytest.param(r"FN:Ana\; Silva", "Ana; Silva", id="ponto_e_virgula"),
+        pytest.param(r"FN:Ana\\Silva", r"Ana\Silva", id="barra_invertida"),
+        pytest.param(r"FN:Ana\\nSilva", r"Ana\nSilva", id="barra_escapada_antes_de_n"),
+        pytest.param(r"FN:Ana\nSilva", "Ana Silva", id="quebra_vira_espaco"),
+    ],
+)
+def test_contato_le_o_nome(linha: str, nome: str) -> None:
+    assert ler_contato(montar_cartao(linha)) == (nome, (), ())
+
+
+@pytest.mark.parametrize(
+    ("linha", "nome"),
+    [
+        pytest.param("FN;ENCODING=QUOTED-PRINTABLE:Jos=C3=A9", "José", id="utf8_por_padrao"),
+        pytest.param(
+            "FN;CHARSET=UTF-8;ENCODING=QUOTED-PRINTABLE:Jos=C3=A9", "José", id="utf8_informado"
+        ),
+        pytest.param(
+            "FN;CHARSET=ISO-8859-1;ENCODING=QUOTED-PRINTABLE:Jos=E9", "José", id="iso_8859_1"
+        ),
+        pytest.param("FN;QUOTED-PRINTABLE:Jos=C3=A9", "José", id="parametro_sem_nome"),
+        pytest.param("N;QUOTED-PRINTABLE:Concei=C3=A7=C3=A3o;Ana;;;", "Ana Conceição", id="n"),
+        pytest.param("FN;QUOTED-PRINTABLE:Jos=C3=\n=A9 Silva", "José Silva", id="continuacao"),
+        pytest.param("FN;QUOTED-PRINTABLE:Ana=\n Silva", "Ana Silva", id="continuacao_com_espaco"),
+        pytest.param(
+            "FN;CHARSET=INEXISTENTE;QUOTED-PRINTABLE:Jos=C3=A9", "José", id="charset_desconhecido"
+        ),
+        pytest.param(
+            "FN;CHARSET=ISO-8859-99;QUOTED-PRINTABLE:Jos=C3=A9", "José", id="charset_inexistente"
+        ),
+        pytest.param("FN;QUOTED-PRINTABLE:Jos=FF Silva", "Jos\ufffd Silva", id="bytes_invalidos"),
+    ],
+)
+def test_contato_decodifica_quoted_printable(linha: str, nome: str) -> None:
+    # O telefone confirma que a continuação não consome a linha seguinte.
+    assert ler_contato(montar_cartao(linha, "TEL:1234")) == (nome, ("1234",), ())
+
+
+@pytest.mark.parametrize(
+    ("linhas", "telefones", "emails"),
+    [
+        pytest.param("TEL:1234", ("1234",), (), id="so_telefone"),
+        pytest.param("EMAIL:ana@exemplo.test", (), ("ana@exemplo.test",), id="so_email"),
+        pytest.param("TEL;TYPE=CELL:1234", ("1234",), (), id="parametro_com_nome"),
+        pytest.param("TEL;CELL:1234", ("1234",), (), id="parametro_sem_nome"),
+        pytest.param("item1.TEL:1234", ("1234",), (), id="grupo"),
+        pytest.param('TEL;LABEL="a:b;c":1234', ("1234",), (), id="dois_pontos_entre_aspas"),
+        pytest.param(
+            "TEL;VALUE=uri:tel:+5511900000000", ("+5511900000000",), (), id="prefixo_tel"
+        ),
+        pytest.param(
+            "EMAIL:mailto:ana@exemplo.test", (), ("ana@exemplo.test",), id="prefixo_mailto"
+        ),
+        pytest.param(
+            "TEL:222\nEMAIL:b@exemplo.test\nTEL:111\nEMAIL:a@exemplo.test\n"
+            "TEL:tel:222\nEMAIL:b@exemplo.test",
+            ("222", "111"),
+            ("b@exemplo.test", "a@exemplo.test"),
+            id="varios_na_ordem_sem_repetir",
+        ),
+        pytest.param(
+            "TEL:\nTEL:1234\nTEL: \nEMAIL:\nEMAIL:mailto:", ("1234",), (), id="vazios_ignorados"
+        ),
+        pytest.param("linha malformada\nTEL:1234", ("1234",), (), id="linha_malformada"),
+        pytest.param("ORG:Empresa\nX-OUTRO:a\nTEL:1234", ("1234",), (), id="campo_desconhecido"),
+    ],
+)
+def test_contato_le_telefones_e_emails(
+    linhas: str, telefones: tuple[str, ...], emails: tuple[str, ...]
+) -> None:
+    assert ler_contato(montar_cartao(linhas)) == (None, telefones, emails)
+
+
+@pytest.mark.parametrize("separador", ["END:VCARD\n", ""], ids=["com_end", "sem_end"])
+def test_contato_le_so_o_primeiro(separador: str) -> None:
+    primeiro = "BEGIN:VCARD\nN:Silva;Ana;;;\nTEL:111\n"
+    segundo = "BEGIN:VCARD\nFN:Bruno\nTEL:222\nEMAIL:bruno@exemplo.test\nEND:VCARD"
+    assert ler_contato(primeiro + separador + segundo) == ("Ana Silva", ("111",), ())
+
+
+@pytest.mark.parametrize(
+    "texto",
+    [
+        pytest.param("", id="vazio"),
+        pytest.param("texto comum", id="texto"),
+        pytest.param("VERSION:3.0\nFN:Ana\nEND:VCARD", id="sem_begin"),
+        pytest.param("BEGIN:VCALENDAR\nFN:Ana\nEND:VCALENDAR", id="calendario"),
+        pytest.param("BEGIN:VCARD", id="so_begin"),
+        pytest.param(montar_cartao("ORG:Empresa"), id="sem_dados"),
+        pytest.param(montar_cartao("FN:", "N:;;;;", "TEL:", "EMAIL: "), id="campos_vazios"),
+    ],
+)
+def test_contato_recusado(texto: str) -> None:
+    assert ler_contato(texto) is None
