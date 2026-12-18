@@ -591,21 +591,29 @@ test("ler de novo passa o foco a Desligar câmera", async () => {
 const obterContagem = () =>
   within(screen.getByRole("region", { name: "Resultados" })).getByRole("status").textContent;
 
+const obterConteudos = () =>
+  screen
+    .queryAllByRole("article")
+    .map((cartao) => within(cartao).getByRole("group", { name: /^Conteúdo do código/ }).textContent);
+
 test.each([
-  [[QR], "1 código lido."],
-  [[QR, EAN], "2 códigos lidos."],
-  [[QR, { ...QR }], "1 código lido."],
-])("no App, a contagem acompanha a leitura e o conteúdo não aparece (%#)", async (codigos, contagem) => {
+  [[QR], [QR.texto], "1 código lido."],
+  [[QR, EAN], [QR.texto, EAN.texto], "2 códigos lidos."],
+  [[QR, { ...QR }], [QR.texto], "1 código lido."],
+])("no App, a contagem e os cartões acompanham a leitura (%#)", async (codigos, textos, contagem) => {
   render(<App />);
   await ligar();
   expect(obterContagem()).toBe("Nenhum código lido ainda.");
 
   await ler(...codigos);
+  // A igualdade exata garante que o conteúdo fique fora do `status`.
   expect(obterContagem()).toBe(contagem);
-  for (const { texto } of codigos) expect(document.body).not.toHaveTextContent(texto);
+  expect(obterConteudos()).toEqual(textos);
 
   await clicar("Ler de novo");
   expect(obterContagem()).toBe("Nenhum código lido ainda.");
+  expect(screen.queryAllByRole("article")).toEqual([]);
+  for (const texto of textos) expect(document.body).not.toHaveTextContent(texto);
 });
 
 test("no App, trocar de aba desliga a câmera, mantém a lista e não a religa ao voltar", async () => {

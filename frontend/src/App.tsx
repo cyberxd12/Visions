@@ -3,6 +3,7 @@ import { useState, type KeyboardEvent } from "react";
 import type { CodigoLido } from "./camera/decodificador";
 import { TelaCamera } from "./camera/TelaCamera";
 import { TelaImagem } from "./imagem/TelaImagem";
+import { CartaoResultado } from "./resultado/CartaoResultado";
 
 const ABAS = [
   { id: "camera", nome: "Câmera" },
@@ -19,7 +20,14 @@ function descreverQuantidade(quantidade: number) {
 export function App() {
   const [abaSelecionada, setAbaSelecionada] = useState<IdAba>("camera");
   // Fica aqui, e não na tela da câmera, para sobreviver à troca de aba.
-  const [codigos, setCodigos] = useState<CodigoLido[]>([]);
+  const [{ leitura, codigos }, setResultado] = useState({
+    leitura: 0,
+    codigos: [] as CodigoLido[],
+  });
+
+  function guardarCodigos(codigos: CodigoLido[]) {
+    setResultado((anterior) => ({ leitura: anterior.leitura + 1, codigos }));
+  }
 
   function irParaAba(id: IdAba) {
     setAbaSelecionada(id);
@@ -88,7 +96,7 @@ export function App() {
           {/* O conteúdo inativo é desmontado, para que a câmera pare ao trocar de aba. */}
           {id === abaSelecionada &&
             (id === "camera" ? (
-              <TelaCamera aoLer={setCodigos} aoEnviarImagem={() => irParaAba("imagem")} />
+              <TelaCamera aoLer={guardarCodigos} aoEnviarImagem={() => irParaAba("imagem")} />
             ) : (
               <TelaImagem />
             ))}
@@ -99,6 +107,17 @@ export function App() {
         <h2 id="titulo-resultados">Resultados</h2>
         {/* Só esta mensagem curta é anunciada pelos leitores de tela. */}
         <p role="status">{descreverQuantidade(codigos.length)}</p>
+        {codigos.length > 0 && (
+          // A chave recria os cartões a cada leitura, para não herdarem o aviso de cópia anterior.
+          // O Safari ignora listas sem marcadores; `role` mantém a semântica.
+          <ul key={leitura} role="list" className="lista-resultados">
+            {codigos.map((codigo, indice) => (
+              <li key={indice}>
+                <CartaoResultado codigo={codigo} numero={indice + 1} />
+              </li>
+            ))}
+          </ul>
+        )}
       </section>
     </main>
   );

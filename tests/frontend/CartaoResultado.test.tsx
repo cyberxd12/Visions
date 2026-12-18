@@ -1,0 +1,401 @@
+import { act, cleanup, render, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+
+import { App } from "../../frontend/src/App";
+import type { CodigoLido } from "../../frontend/src/camera/decodificador";
+import {
+  FORMATOS_CODIGO,
+  LIMITE_CARACTERES_TEXTO,
+  type FormatoCodigo,
+} from "../../frontend/src/config";
+import { CartaoResultado } from "../../frontend/src/resultado/CartaoResultado";
+
+type AoLer = (codigos: CodigoLido[]) => void;
+
+/** Guarda o `aoLer` recebido do `App`, para entregar leituras sem simular a câmera. */
+const camera = vi.hoisted(() => ({ aoLer: undefined as AoLer | undefined }));
+
+vi.mock("../../frontend/src/camera/TelaCamera", () => ({
+  TelaCamera: ({ aoLer }: { aoLer: AoLer }) => {
+    camera.aoLer = aoLer;
+    return null;
+  },
+}));
+
+const COPIADO = "Conteúdo copiado.";
+const NAO_COPIADO = "Não foi possível copiar. Selecione o texto acima e copie.";
+
+const writeText = vi.fn<Clipboard["writeText"]>();
+
+const trocarClipboard = (value: unknown) =>
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value });
+
+beforeEach(() => {
+  // Sem `globals` no Vitest, a Testing Library não ativa os avisos de `act`.
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.spyOn(console, "error");
+  vi.spyOn(window, "open").mockReturnValue(null);
+  writeText.mockReset().mockResolvedValue();
+  trocarClipboard({ writeText });
+});
+
+afterEach(() => {
+  cleanup();
+  const erros = vi.mocked(console.error).mock.calls;
+  const aberturas = vi.mocked(window.open).mock.calls;
+  Reflect.deleteProperty(navigator, "clipboard");
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  // O jsdom também relata aqui as tentativas de navegação.
+  expect(erros).toEqual([]);
+  expect(aberturas).toEqual([]);
+});
+
+const montar = (texto: string, formato: FormatoCodigo = "qr_code", numero = 1) =>
+  render(<CartaoResultado codigo={{ texto, formato }} numero={numero} />);
+
+const obterConteudo = (numero = 1) =>
+  screen.getByRole("group", { name: `Conteúdo do código ${numero}` });
+const obterBotao = (numero = 1) => screen.getByRole("button", { name: `Copiar código ${numero}` });
+const obterCartao = (numero = 1) =>
+  screen.getByRole("article", { name: new RegExp(`^Código ${numero}: `) });
+
+function obterRegiaoAviso(numero = 1) {
+  const regioes = obterCartao(numero).querySelectorAll<HTMLElement>("[aria-live]");
+  expect(regioes).toHaveLength(1);
+  expect(regioes[0]).toHaveAttribute("aria-live", "polite");
+  return regioes[0];
+}
+
+/** O `userEvent` troca `navigator.clipboard` pelo simulador dele. Como nele, o clique leva o foco. */
+const clicarEm = (elemento: HTMLElement) =>
+  act(async () => {
+    elemento.focus();
+    elemento.click();
+  });
+
+/** Deixa uma cópia em andamento, para ser respondida quando o teste quiser. */
+async function iniciarCopia(numero = 1) {
+  let resolver!: () => void;
+  let rejeitar!: (falha: unknown) => void;
+  writeText.mockReturnValueOnce(
+    new Promise<void>((resolve, reject) => {
+      resolver = resolve;
+      rejeitar = reject;
+    }),
+  );
+  await clicarEm(obterBotao(numero));
+  return {
+    concluir: () => act(async () => resolver()),
+    recusar: () => act(async () => rejeitar(new Error("simulada"))),
+  };
+}
+
+test.each([
+  ["script", "<script>window.open('https://exemplo.invalid')</script>"],
+  ["imagem", `<img src="x" onerror="window.open('https://exemplo.invalid')">`],
+  ["âncora", `<a href="https://exemplo.invalid">abrir</a> &amp; <b>negrito</b>`],
+  ["link", "https://exemplo.invalid/caminho?a=1&b=2"],
+  ["link com script", "javascript:window.open('https://exemplo.invalid')"],
+])("conteúdo com %s é só texto, e clicar nele não faz nada", async (_nome, texto) => {
+  const { container } = montar(texto);
+  const conteudo = obterConteudo();
+
+  expect(conteudo.textContent).toBe(texto);
+  expect([...conteudo.querySelectorAll("*")].map(({ tagName }) => tagName)).toEqual(["BDI"]);
+  expect(container.querySelector("a, img, script, iframe, [href], [src]")).toBeNull();
+  expect(screen.getAllByRole("button")).toEqual([obterBotao()]);
+
+  const endereco = window.location.href;
+  await clicarEm(conteudo);
+  expect(window.location.href).toBe(endereco);
+  expect(writeText).not.toHaveBeenCalled();
+});
+
+const NOMES_FORMATOS: Record<FormatoCodigo, string> = {
+  qr_code: "QR Code",
+  ean_13: "EAN-13",
+  ean_8: "EAN-8",
+  upc_a: "UPC-A",
+  upc_e: "UPC-E",
+  itf: "ITF",
+  code_128: "Code 128",
+  code_39: "Code 39",
+};
+
+test.each(FORMATOS_CODIGO)("o título mostra o nome legível de %s", (formato) => {
+  montar("12345", formato);
+
+  const titulo = `Código 1: ${NOMES_FORMATOS[formato]}`;
+  expect(screen.getByRole("heading").textContent).toBe(titulo);
+  expect(screen.getByRole("article", { name: titulo })).toBeInTheDocument();
+});
+
+const obterMarcas = () =>
+  [...obterConteudo().querySelectorAll<HTMLElement>(".caractere-oculto")].map((marca) => [
+    marca.dataset.codigo,
+    marca.textContent,
+  ]);
+const obterNota = () => screen.queryByText(/caracteres invisíveis/);
+
+test.each([
+  ["inversão de direção", "\u202E", "U+202E"],
+  ["isolamento à esquerda", "\u2066", "U+2066"],
+  ["isolamento à direita", "\u2067", "U+2067"],
+  ["isolamento automático", "\u2068", "U+2068"],
+  ["fim de isolamento", "\u2069", "U+2069"],
+  ["espaço de largura zero", "\u200B", "U+200B"],
+  ["marca de ordem de bytes", "\uFEFF", "U+FEFF"],
+  ["NUL", "\0", "U+0000"],
+  ["CR isolado", "\r", "U+000D"],
+  ["separador de linha", "\u2028", "U+2028"],
+  ["U+200D solto", "\u200D", "U+200D"],
+  ["seletor de variação solto", "\uFE0F", "U+FE0F"],
+  ["tag solta", "\u{E0061}", "U+E0061"],
+])("%s é marcado e continua no texto", (_nome, caractere, codigo) => {
+  // Início, meio, repetição e fim, para conferir também a posição.
+  const texto = `${caractere}ab${caractere}${caractere}cd${caractere}`;
+  montar(texto);
+
+  expect(obterMarcas()).toEqual(Array(4).fill([codigo, caractere]));
+  expect(obterConteudo().textContent).toBe(texto);
+  expect(obterNota()).toBeInTheDocument();
+});
+
+test.each([
+  ["CR antes de CRLF", "a\r\r\nb", ["U+000D"]],
+  ["U+200D depois de emoji, sem outro emoji", "\u{1F469}\u200Da", ["U+200D"]],
+  ["seletor repetido em emoji", "\u2764\uFE0F\uFE0F", ["U+FE0F"]],
+  ["seletor em número que não é tecla", "1\uFE0F", ["U+FE0F"]],
+  ["bandeira incompleta", "\u{1F3F4}\u{E0067}\u{E0062}", ["U+E0067", "U+E0062"]],
+  [
+    "tags de bandeira em outro emoji",
+    "\u{1F600}\u{E0067}\u{E0062}\u{E0073}\u{E0063}\u{E0074}\u{E007F}",
+    ["U+E0067", "U+E0062", "U+E0073", "U+E0063", "U+E0074", "U+E007F"],
+  ],
+  ["oculto entre emojis legítimos", "\u2764\uFE0F\u202E\u2764\uFE0F", ["U+202E"]],
+])("marca só o que não é legítimo: %s", (_nome, texto, codigos) => {
+  montar(texto);
+
+  expect(obterMarcas().map(([codigo]) => codigo)).toEqual(codigos);
+  expect(obterConteudo().textContent).toBe(texto);
+});
+
+test.each([
+  ["LF", "linha 1\nlinha 2\n"],
+  ["CRLF", "linha 1\r\nlinha 2\r\n"],
+  ["tabulação", "a\tb"],
+  ["espaços repetidos", "  a   b  "],
+  ["acentos compostos", "a\u00E7\u00E3o \u00E9"],
+  ["acentos decompostos", "ac\u0327a\u0303o e\u0301"],
+  ["emoji simples", "\u{1F600}"],
+  ["emoji com variação", "\u2764\uFE0F e \u2764\uFE0E"],
+  ["emoji com tom de pele", "\u{1F44D}\u{1F3FD}"],
+  ["família unida por U+200D", "\u{1F468}\u200D\u{1F469}\u200D\u{1F467}"],
+  ["união com tom de pele e variação", "\u{1F3C3}\u{1F3FD}\u200D\u2640\uFE0F"],
+  ["bandeira unida por U+200D", "\u{1F3F3}\uFE0F\u200D\u{1F308}"],
+  ["teclas", "1\uFE0F\u20E3#\uFE0F\u20E3"],
+  ["bandeira de país", "\u{1F1E7}\u{1F1F7}"],
+  ["bandeira regional", "\u{1F3F4}\u{E0067}\u{E0062}\u{E0073}\u{E0063}\u{E0074}\u{E007F}"],
+])("não marca nem altera %s", (_nome, texto) => {
+  montar(texto);
+
+  expect(obterMarcas()).toEqual([]);
+  expect(obterConteudo().textContent).toBe(texto);
+  expect(obterNota()).not.toBeInTheDocument();
+});
+
+const repetirAteLimite = (trecho: string) =>
+  [...trecho.repeat(LIMITE_CARACTERES_TEXTO)].slice(0, LIMITE_CARACTERES_TEXTO).join("");
+
+test.each([
+  ["comum", repetirAteLimite("a\u00E7\u00E3o 123\n")],
+  ["com ocultos e emojis", repetirAteLimite("ab\u202Ec\r\n\u2764\uFE0F\u{1F469}\u200D\u{1F467}\0")],
+])("texto %s no tamanho máximo é mostrado e copiado inteiro", async (_nome, texto) => {
+  expect([...texto]).toHaveLength(7_089);
+  montar(texto);
+  // `===` evita que uma falha imprima os textos inteiros.
+  expect(obterConteudo().textContent === texto).toBe(true);
+
+  await clicarEm(obterBotao());
+  expect(writeText.mock.calls[0][0] === texto).toBe(true);
+});
+
+test("Copiar entrega o original exato, só depois do clique", async () => {
+  const texto = " \u202E<b>a\u0303</b>\0\r\n\u{1F600}\t ";
+  montar(texto);
+  expect(writeText).not.toHaveBeenCalled();
+
+  await clicarEm(obterBotao());
+
+  expect(writeText.mock.calls).toEqual([[texto]]);
+});
+
+const DETALHE = "detalhe técnico fictício";
+
+test.each([
+  ["sucesso", COPIADO, () => {}],
+  [
+    "recusa",
+    NAO_COPIADO,
+    () => void writeText.mockRejectedValue(new DOMException(DETALHE, "NotAllowedError")),
+  ],
+  ["falta de clipboard", NAO_COPIADO, () => void trocarClipboard(undefined)],
+])("%s avisa em região já presente, e a repetição insere outro aviso", async (_nome, aviso, preparar) => {
+  preparar();
+  montar("abc");
+  const regiao = obterRegiaoAviso();
+  expect(regiao).toBeEmptyDOMElement();
+
+  await clicarEm(obterBotao());
+  const primeiro = regiao.firstElementChild;
+  expect(regiao.textContent).toBe(aviso);
+  expect(document.body.innerHTML).not.toMatch(new RegExp(`${DETALHE}|NotAllowedError|TypeError`));
+  expect(obterBotao()).toHaveFocus();
+
+  await clicarEm(obterBotao());
+  expect(obterRegiaoAviso()).toBe(regiao);
+  expect(regiao.textContent).toBe(aviso);
+  expect(regiao.firstElementChild).not.toBe(primeiro);
+  expect(obterBotao()).toHaveFocus();
+  // O `status` é reservado à contagem do `App`.
+  expect(screen.queryByRole("status")).not.toBeInTheDocument();
+});
+
+test("um novo clique remove o aviso anterior enquanto copia", async () => {
+  montar("abc");
+  await clicarEm(obterBotao());
+  const copia = await iniciarCopia();
+  expect(obterRegiaoAviso()).toBeEmptyDOMElement();
+
+  await copia.recusar();
+  expect(obterRegiaoAviso().textContent).toBe(NAO_COPIADO);
+});
+
+test.each([
+  ["antes", "concluir", "recusar", NAO_COPIADO],
+  ["antes", "recusar", "concluir", COPIADO],
+  ["depois", "concluir", "recusar", NAO_COPIADO],
+  ["depois", "recusar", "concluir", COPIADO],
+] as const)(
+  "resposta do primeiro clique %s da do último (%s) é ignorada",
+  async (ordem, respostaPrimeira, respostaUltima, aviso) => {
+    montar("abc");
+    const primeira = await iniciarCopia();
+    const ultima = await iniciarCopia();
+
+    if (ordem === "antes") {
+      await primeira[respostaPrimeira]();
+      expect(obterRegiaoAviso()).toBeEmptyDOMElement();
+    }
+    await ultima[respostaUltima]();
+    if (ordem === "depois") await primeira[respostaPrimeira]();
+
+    expect(obterRegiaoAviso().textContent).toBe(aviso);
+  },
+);
+
+test.each(["concluir", "recusar"] as const)(
+  "depois de desmontar, %s a cópia não gera erro nem aviso",
+  async (resposta) => {
+    const { unmount } = montar("abc");
+    const copia = await iniciarCopia();
+    unmount();
+
+    await copia[resposta]();
+
+    expect(document.body.textContent).toBe("");
+  },
+);
+
+const QR: CodigoLido = { texto: "código fictício", formato: "qr_code" };
+const EAN: CodigoLido = { texto: "7891234567895", formato: "ean_13" };
+
+test("vários cartões têm nomes distintos, conteúdo focável e avisos independentes", async () => {
+  render([QR, EAN].map((codigo, i) => <CartaoResultado key={i} codigo={codigo} numero={i + 1} />));
+
+  for (const [indice, { texto }] of [QR, EAN].entries()) {
+    const numero = indice + 1;
+    const cartao = obterCartao(numero);
+    expect(cartao).toContainElement(obterConteudo(numero));
+    expect(cartao).toContainElement(obterBotao(numero));
+    expect(obterConteudo(numero).textContent).toBe(texto);
+    expect(obterConteudo(numero)).toHaveAttribute("tabindex", "0");
+  }
+  const ids = [...document.querySelectorAll("[id]")].map(({ id }) => id);
+  expect(new Set(ids).size).toBe(ids.length);
+
+  const primeira = await iniciarCopia(1);
+  const segunda = await iniciarCopia(2);
+  expect(writeText.mock.calls).toEqual([[QR.texto], [EAN.texto]]);
+  await segunda.recusar();
+  expect(obterRegiaoAviso(1)).toBeEmptyDOMElement();
+  await primeira.concluir();
+  expect(obterRegiaoAviso(1).textContent).toBe(COPIADO);
+  expect(obterRegiaoAviso(2).textContent).toBe(NAO_COPIADO);
+});
+
+const entregar = (...codigos: CodigoLido[]) => act(async () => camera.aoLer!(codigos));
+const obterResultados = () => within(screen.getByRole("region", { name: "Resultados" }));
+const trocarAba = (name: string) => clicarEm(screen.getByRole("tab", { name }));
+
+test("no App, há um item por código, na ordem, e o status só tem a contagem", async () => {
+  render(<App />);
+  const resultados = obterResultados();
+  expect(resultados.queryByRole("list")).not.toBeInTheDocument();
+
+  await entregar(EAN, QR);
+  const itens = within(resultados.getByRole("list")).getAllByRole("listitem");
+  expect(itens.map((item) => within(item).getByRole("heading").textContent)).toEqual([
+    "Código 1: EAN-13",
+    "Código 2: QR Code",
+  ]);
+  expect(itens.map((item) => within(item).getByRole("group").textContent)).toEqual([
+    EAN.texto,
+    QR.texto,
+  ]);
+  // `getByRole` também falha se houver mais de um `status` na região.
+  expect(resultados.getByRole("status").textContent).toBe("2 códigos lidos.");
+
+  await clicarEm(obterBotao(1));
+  expect(resultados.getByRole("status").textContent).toBe("2 códigos lidos.");
+
+  await entregar();
+  expect(resultados.queryByRole("list")).not.toBeInTheDocument();
+  expect(resultados.queryByRole("article")).not.toBeInTheDocument();
+  expect(resultados.getByRole("status").textContent).toBe("Nenhum código lido ainda.");
+});
+
+test("no App, trocar de aba mantém os cartões e o aviso de cópia", async () => {
+  render(<App />);
+  await entregar(QR);
+  await clicarEm(obterBotao());
+  const cartao = obterCartao();
+
+  for (const aba of ["Imagem", "Câmera"]) {
+    await trocarAba(aba);
+    expect(obterCartao()).toBe(cartao);
+    expect(obterRegiaoAviso().textContent).toBe(COPIADO);
+  }
+});
+
+test.each([
+  ["direta", false],
+  ["depois de limpar a lista", true],
+])("no App, nova leitura do mesmo código (%s) não herda o aviso", async (_nome, limpar) => {
+  render(<App />);
+  await entregar(QR);
+  await clicarEm(obterBotao());
+  expect(obterRegiaoAviso().textContent).toBe(COPIADO);
+
+  if (limpar) await entregar();
+  await entregar({ ...QR });
+  expect(obterRegiaoAviso()).toBeEmptyDOMElement();
+
+  // Uma cópia iniciada no cartão antigo também não aparece no novo.
+  const pendente = await iniciarCopia();
+  if (limpar) await entregar();
+  await entregar({ ...QR });
+  await pendente.concluir();
+  expect(obterRegiaoAviso()).toBeEmptyDOMElement();
+});
