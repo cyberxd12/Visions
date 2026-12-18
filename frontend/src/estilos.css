@@ -102,6 +102,12 @@ h3 {
   cursor: pointer;
 }
 
+a.botao {
+  display: grid;
+  place-content: center;
+  text-align: center;
+}
+
 .aba[aria-selected="true"],
 .botao-principal {
   border-color: var(--cor-destaque);
@@ -242,6 +248,13 @@ h3 {
   border-radius: var(--raio);
   background: var(--cor-fundo);
   white-space: pre-wrap;
+}
+
+.dominio {
+  display: block;
+  color: var(--cor-texto);
+  font-size: 1.25rem;
+  line-height: 1.25;
 }
 
 /* O caractere continua no texto, para ser copiado na seleção manual; só a marca aparece. */
