@@ -30,3 +30,6 @@ export const LIMITE_CARACTERES_TEXTO = 7_089;
 
 // Valor inicial, a ajustar em aparelhos reais.
 export const INTERVALO_LEITURA_CAMERA_MS = 200;
+
+// Preferência, não exigência: a câmera pode entregar outra resolução.
+export const RESOLUCAO_DESEJADA_CAMERA = { largura: 1920, altura: 1080 } as const;
