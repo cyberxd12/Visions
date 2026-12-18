@@ -1,0 +1,123 @@
+:root {
+  color-scheme: light dark;
+
+  --cor-fundo: #f4f6f8;
+  --cor-superficie: #ffffff;
+  --cor-texto: #1b2129;
+  --cor-texto-suave: #4b5563;
+  --cor-borda: #768292;
+  --cor-destaque: #1d4ed8;
+  --cor-sobre-destaque: #ffffff;
+
+  --espaco-p: 0.5rem;
+  --espaco-m: 1rem;
+  --espaco-g: 1.5rem;
+  --raio: 0.5rem;
+  --altura-toque: max(3rem, 44px);
+  --largura-conteudo: 40rem;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --cor-fundo: #14181d;
+    --cor-superficie: #1e242b;
+    --cor-texto: #eceff3;
+    --cor-texto-suave: #b4bdc9;
+    --cor-borda: #7c8897;
+    --cor-destaque: #8ab4ff;
+    --cor-sobre-destaque: #10151c;
+  }
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--cor-fundo);
+  color: var(--cor-texto);
+  font-family: system-ui, sans-serif;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+h1,
+h2,
+p {
+  margin: 0;
+}
+
+h1 {
+  font-size: 1.5rem;
+  line-height: 1.25;
+}
+
+h2 {
+  margin-bottom: var(--espaco-p);
+  font-size: 1.125rem;
+}
+
+:focus-visible {
+  outline: 3px solid var(--cor-destaque);
+  outline-offset: 3px;
+}
+
+.pagina {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--espaco-m);
+  max-width: var(--largura-conteudo);
+  margin: 0 auto;
+  padding: var(--espaco-g) var(--espaco-m);
+}
+
+.abas {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--espaco-p);
+}
+
+.aba {
+  /* Com a fonte ampliada, as abas ficam uma sobre a outra em vez de cortar palavras. */
+  flex: 1 1 8rem;
+  overflow-wrap: normal;
+  min-height: var(--altura-toque);
+  padding: var(--espaco-p);
+  border: 1px solid var(--cor-borda);
+  border-radius: var(--raio);
+  background: var(--cor-superficie);
+  color: var(--cor-texto);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.aba[aria-selected="true"] {
+  border-color: var(--cor-destaque);
+  background: var(--cor-destaque);
+  color: var(--cor-sobre-destaque);
+}
+
+/* No alto contraste do sistema, as cores acima são descartadas e a seleção sumiria. */
+@media (forced-colors: active) {
+  .aba[aria-selected="true"] {
+    forced-color-adjust: none;
+    border-color: Highlight;
+    background: Highlight;
+    color: HighlightText;
+  }
+}
+
+.cartao {
+  padding: var(--espaco-m);
+  border: 1px solid var(--cor-borda);
+  border-radius: var(--raio);
+  background: var(--cor-superficie);
+}
+
+.cartao p {
+  color: var(--cor-texto-suave);
+}
