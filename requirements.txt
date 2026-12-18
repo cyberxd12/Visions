@@ -1,7 +1,6 @@
 # Aplicação
 fastapi==0.168.2
 pydantic-settings==2.16.4
-python-multipart==0.0.36
 zxing-cpp==3.2.2
 pillow==13.0.0
 idna==3.22

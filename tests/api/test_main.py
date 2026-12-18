@@ -1,7 +1,6 @@
 """Testes da criação da aplicação e do tratamento de erros da API."""
 
 import asyncio
-import logging
 from collections.abc import Callable, Iterator
 
 import pytest
@@ -31,36 +30,6 @@ def requisitar_falha(falhar: Callable[[], object]) -> Response:
     return TestClient(app, raise_server_exceptions=True).get("/teste")
 
 
-def conferir_erro(resposta: Response, status: int, codigo: str) -> None:
-    """Confere o formato padrão da resposta de erro."""
-    assert resposta.status_code == status
-    assert resposta.headers["content-type"] == "application/json"
-    corpo = resposta.json()
-    assert set(corpo) == {"codigo", "mensagem"}
-    assert corpo["codigo"] == codigo
-    assert isinstance(corpo["mensagem"], str)
-    assert corpo["mensagem"].strip()
-
-
-def conferir_log_sem_segredo(caplog: pytest.LogCaptureFixture) -> None:
-    """Confere que nenhum registro traz o segredo nem o traceback."""
-    assert SEGREDO not in caplog.text
-    assert all(registro.exc_info is None for registro in caplog.records)
-
-
-def listar_falhas(caplog: pytest.LogCaptureFixture) -> list[str]:
-    """Devolve as mensagens de erro registradas."""
-    return [
-        registro.getMessage() for registro in caplog.records if registro.levelno >= logging.ERROR
-    ]
-
-
-@pytest.fixture(autouse=True)
-def capturar_todos_os_niveis(caplog: pytest.LogCaptureFixture) -> None:
-    """Faz um vazamento em nível baixo também aparecer no log capturado."""
-    caplog.set_level(logging.DEBUG)
-
-
 @pytest.mark.parametrize(
     ("ambiente", "caminho", "status"),
     [
@@ -78,11 +47,13 @@ def test_documentacao_por_ambiente(ambiente: Ambiente, caminho: str, status: int
     assert TestClient(criar_app(ambiente)).get(caminho).status_code == status
 
 
-def test_endereco_inexistente() -> None:
+def test_endereco_inexistente(conferir_erro: Callable[..., None]) -> None:
     conferir_erro(TestClient(criar_app()).get("/inexistente"), 404, "nao_encontrado")
 
 
-def test_metodo_nao_permitido_mantem_cabecalho_allow() -> None:
+def test_metodo_nao_permitido_mantem_cabecalho_allow(
+    conferir_erro: Callable[..., None],
+) -> None:
     app = criar_app()
     app.post("/teste")(lambda: None)
 
@@ -111,7 +82,7 @@ def test_metodo_nao_permitido_mantem_cabecalho_allow() -> None:
         ),
     ],
 )
-def test_entrada_invalida(corpo: str, caplog: pytest.LogCaptureFixture) -> None:
+def test_entrada_invalida(corpo: str, conferir_erro: Callable[..., None]) -> None:
     app = criar_app()
 
     @app.post("/teste")
@@ -122,8 +93,6 @@ def test_entrada_invalida(corpo: str, caplog: pytest.LogCaptureFixture) -> None:
     )
 
     conferir_erro(resposta, 422, "entrada_invalida")
-    assert SEGREDO not in resposta.text
-    conferir_log_sem_segredo(caplog)
 
 
 @pytest.mark.parametrize(
@@ -134,7 +103,7 @@ def test_entrada_invalida(corpo: str, caplog: pytest.LogCaptureFixture) -> None:
     ],
 )
 def test_detalhe_do_erro_http_nao_e_exposto(
-    status: int, codigo: str, caplog: pytest.LogCaptureFixture
+    status: int, codigo: str, conferir_erro: Callable[..., None]
 ) -> None:
     def falhar() -> None:
         raise HTTPException(status, detail=SEGREDO)
@@ -142,8 +111,6 @@ def test_detalhe_do_erro_http_nao_e_exposto(
     resposta = requisitar_falha(falhar)
 
     conferir_erro(resposta, status, codigo)
-    assert SEGREDO not in resposta.text
-    conferir_log_sem_segredo(caplog)
 
 
 def falhar_simples() -> None:
@@ -177,14 +144,15 @@ def falhar_em_grupo() -> None:
     ],
 )
 def test_falha_inesperada(
-    falhar: Callable[[], None], origens: list[str], caplog: pytest.LogCaptureFixture
+    falhar: Callable[[], None],
+    origens: list[str],
+    conferir_erro: Callable[..., None],
+    listar_falhas: Callable[[], list[str]],
 ) -> None:
     resposta = requisitar_falha(falhar)
 
     conferir_erro(resposta, 500, "erro_interno")
-    assert SEGREDO not in resposta.text
-    conferir_log_sem_segredo(caplog)
-    falhas = listar_falhas(caplog)
+    falhas = listar_falhas()
     assert len(falhas) == len(origens)
     for falha, origem in zip(falhas, origens):
         assert "RuntimeError" in falha
@@ -192,7 +160,9 @@ def test_falha_inesperada(
         assert f"({origem})" in falha
 
 
-def test_log_aponta_o_codigo_do_projeto(caplog: pytest.LogCaptureFixture) -> None:
+def test_log_aponta_o_codigo_do_projeto(
+    conferir_erro: Callable[..., None], listar_falhas: Callable[[], list[str]]
+) -> None:
     class CodigoDefeituoso:
         @property
         def formato(self) -> None:
@@ -204,8 +174,7 @@ def test_log_aponta_o_codigo_do_projeto(caplog: pytest.LogCaptureFixture) -> Non
 
     conferir_erro(requisitar_falha(falhar), 500, "erro_interno")
 
-    conferir_log_sem_segredo(caplog)
-    [falha] = listar_falhas(caplog)
+    [falha] = listar_falhas()
     assert "RuntimeError" in falha
     assert "src/core/interpretador.py:" in falha
     assert "(interpretar_conteudo)" in falha
@@ -220,7 +189,9 @@ def test_log_aponta_o_codigo_do_projeto(caplog: pytest.LogCaptureFixture) -> Non
     ],
 )
 def test_falha_com_a_resposta_iniciada(
-    versao_asgi: str, caplog: pytest.LogCaptureFixture
+    versao_asgi: str,
+    conferir_log_sem_segredo: Callable[[], None],
+    listar_falhas: Callable[[], list[str]],
 ) -> None:
     """Chama a aplicação direto, para ver o que o servidor receberia."""
     app = criar_app()
@@ -275,7 +246,7 @@ def test_falha_com_a_resposta_iniciada(
     assert enviadas[0]["status"] == 200
     assert enviadas[1]["body"] == "início".encode()
     assert enviadas[1]["more_body"] is True
-    conferir_log_sem_segredo(caplog)
-    [falha] = listar_falhas(caplog)
+    conferir_log_sem_segredo()
+    [falha] = listar_falhas()
     assert "RuntimeError" in falha
     assert "(gerar)" in falha
