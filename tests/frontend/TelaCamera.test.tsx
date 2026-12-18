@@ -15,6 +15,7 @@ const EAN: CodigoLido = { texto: "7891234567895", formato: "ean_13" };
 const decodificar = vi.mocked(decodificarQuadro);
 const getUserMedia = vi.fn<MediaDevices["getUserMedia"]>();
 const aoLer = vi.fn<(codigos: CodigoLido[]) => void>();
+const aoEnviarImagem = vi.fn<() => void>();
 const drawImage = vi.fn();
 const getImageData = vi.fn((_x: number, _y: number, width: number, height: number) => ({
   width,
@@ -48,7 +49,7 @@ beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.spyOn(console, "error");
 
-  for (const simulada of [getUserMedia, aoLer, drawImage]) simulada.mockReset();
+  for (const simulada of [getUserMedia, aoLer, aoEnviarImagem, drawImage]) simulada.mockReset();
   getImageData.mockClear();
   decodificar.mockReset().mockResolvedValue([]);
   Object.assign(video, {
@@ -155,7 +156,7 @@ async function ler(...codigos: CodigoLido[]) {
   await avancar(INTERVALO);
 }
 
-const montarTela = () => render(<TelaCamera aoLer={aoLer} />);
+const montarTela = () => render(<TelaCamera aoLer={aoLer} aoEnviarImagem={aoEnviarImagem} />);
 
 /** Tudo o que a tela mostra, para que cada estado também recuse o que sobrar de outro. */
 const resumirTela = () => ({
@@ -167,7 +168,6 @@ const resumirTela = () => ({
 });
 
 const TEXTO_FALHA = "Não foi possível ler os códigos. Tente de novo.";
-const TEXTO_ERRO = "Não foi possível usar a câmera.";
 
 const PARADA = {
   textos: ["Inicie a câmera para ler um QR Code ou código de barras."],
@@ -177,7 +177,6 @@ const PARADA = {
   guia: false,
 };
 const INICIANDO = { ...PARADA, textos: ["Permita o uso da câmera, se o navegador pedir."] };
-const ERRO = { ...PARADA, textos: [TEXTO_ERRO], alertas: [TEXTO_ERRO] };
 const LENDO = {
   textos: ["Aponte a câmera para o código."],
   alertas: [],
@@ -220,15 +219,99 @@ test("passa de parada a iniciando, lendo, lida e parada", async () => {
   expect(resumirTela()).toEqual(PARADA);
 });
 
-test("erro da câmera é alertado e permite tentar de novo", async () => {
+/** Trecho que orienta o usuário em cada erro; nenhum deles pode servir a outro erro. */
+const ORIENTACOES = {
+  permissao_negada: /Libere a câmera nas configurações/,
+  camera_ausente: /Nenhuma câmera foi encontrada/,
+  camera_em_uso: /Feche outros programas/,
+  navegador_sem_suporte: /https:\/\//,
+  desconhecido: /Não foi possível usar a câmera/,
+};
+type Erro = keyof typeof ORIENTACOES;
+
+const DETALHE = "detalhe técnico fictício";
+const recusarCom = (nome: string) => () =>
+  void getUserMedia.mockRejectedValueOnce(new DOMException(DETALHE, nome));
+
+/** O `afterEach` desfaz a troca, junto com a feita no `beforeEach`. */
+const trocarMediaDevices = (value: unknown) => () =>
+  void Object.defineProperty(navigator, "mediaDevices", { configurable: true, value });
+
+const FALHAS_CAMERA: [string, Erro, () => void][] = [
+  ["NotAllowedError", "permissao_negada", recusarCom("NotAllowedError")],
+  ["SecurityError", "permissao_negada", recusarCom("SecurityError")],
+  ["NotFoundError", "camera_ausente", recusarCom("NotFoundError")],
+  ["NotReadableError", "camera_em_uso", recusarCom("NotReadableError")],
+  ["AbortError", "camera_em_uso", recusarCom("AbortError")],
+  ["OverconstrainedError", "desconhecido", recusarCom("OverconstrainedError")],
+  ["sem mediaDevices", "navegador_sem_suporte", trocarMediaDevices(undefined)],
+  ["sem getUserMedia", "navegador_sem_suporte", trocarMediaDevices({})],
+];
+
+test.each(FALHAS_CAMERA)("falha da câmera (%s) mostra só a orientação de %s", async (nome, erro, falhar) => {
   montarTela();
-  getUserMedia.mockRejectedValueOnce(new DOMException("falha simulada", "NotAllowedError"));
-
+  falhar();
   await clicar("Iniciar câmera");
-  expect(resumirTela()).toEqual(ERRO);
 
-  await ligar();
+  const alerta = screen.getByRole("alert");
+  const mensagem = alerta.textContent;
+  const orientacoes = Object.entries(ORIENTACOES).filter(([, trecho]) => trecho.test(mensagem));
+  expect(orientacoes.map(([id]) => id)).toEqual([erro]);
+  // A ordem dos botões também é conferida; o envio fica depois da ação principal.
+  expect(resumirTela()).toEqual({
+    ...PARADA,
+    textos: [mensagem],
+    alertas: [mensagem],
+    botoes: ["Iniciar câmera", "Enviar uma imagem"],
+  });
+  expect(alerta).not.toContainElement(obterBotao("Enviar uma imagem"));
+  expect(obterBotao("Iniciar câmera")).toHaveFocus();
+  expect(obterBotao("Iniciar câmera")).toHaveAttribute("aria-disabled", "false");
+  for (const detalhe of [nome, erro, DETALHE]) expect(document.body.innerHTML).not.toContain(detalhe);
+});
+
+test.each(FALHAS_CAMERA)("o mesmo erro repetido (%s) é alertado de novo", async (_nome, _erro, falhar) => {
+  const { rerender } = montarTela();
+  falhar();
+  await clicar("Iniciar câmera");
+  const primeiro = screen.getByRole("alert");
+
+  // Sem nova tentativa, o alerta não pode ser anunciado outra vez.
+  rerender(<TelaCamera aoLer={aoLer} aoEnviarImagem={aoEnviarImagem} />);
+  expect(screen.getByRole("alert")).toBe(primeiro);
+
+  falhar();
+  await clicar("Iniciar câmera");
+  const segundo = screen.getByRole("alert");
+  expect(segundo).not.toBe(primeiro);
+  expect(segundo.textContent).toBe(primeiro.textContent);
+  expect(obterBotao("Iniciar câmera")).toHaveFocus();
+});
+
+test("nova tentativa depois do erro remove o aviso e liga a câmera", async () => {
+  montarTela();
+  recusarCom("NotAllowedError")();
+  await clicar("Iniciar câmera");
+  expect(screen.getByRole("alert")).toBeInTheDocument();
+
+  const pedido = criarPromessa<MediaStream>();
+  getUserMedia.mockReturnValueOnce(pedido.promessa);
+  await clicar("Iniciar câmera");
+  expect(resumirTela()).toEqual(INICIANDO);
+
+  await pedido.resolver(criarStream().stream);
   expect(resumirTela()).toEqual(LENDO);
+});
+
+test("Enviar uma imagem só avisa quando clicado, sem pedir a câmera", async () => {
+  montarTela();
+  recusarCom("NotFoundError")();
+  await clicar("Iniciar câmera");
+  expect(aoEnviarImagem).not.toHaveBeenCalled();
+
+  await clicar("Enviar uma imagem");
+  expect(aoEnviarImagem).toHaveBeenCalledTimes(1);
+  expect(getUserMedia).toHaveBeenCalledTimes(1);
 });
 
 test("o vídeo recebe o stream, tem nome e toca mudo dentro da página", async () => {
@@ -359,7 +442,7 @@ test("um novo aoLer durante a leitura é o avisado, sem reiniciá-la", async () 
   const decodificacao = await iniciarDecodificacao();
   const novo = vi.fn();
 
-  rerender(<TelaCamera aoLer={novo} />);
+  rerender(<TelaCamera aoLer={novo} aoEnviarImagem={aoEnviarImagem} />);
   await decodificacao.resolver([QR]);
 
   expect(novo.mock.calls).toEqual([[[QR]]]);
@@ -538,6 +621,24 @@ test("no App, trocar de aba desliga a câmera, mantém a lista e não a religa a
   expect(resumirTela()).toEqual(PARADA);
   expect(obterContagem()).toBe("1 código lido.");
   expect(getUserMedia).toHaveBeenCalledTimes(1);
+});
+
+test("no App, Enviar uma imagem leva à aba Imagem, com o foco, e remove o aviso", async () => {
+  render(<App />);
+  recusarCom("NotAllowedError")();
+  await clicar("Iniciar câmera");
+  expect(screen.getByRole("alert")).toBeInTheDocument();
+
+  await clicar("Enviar uma imagem");
+  const aba = screen.getByRole("tab", { name: "Imagem" });
+  expect(aba).toHaveAttribute("aria-selected", "true");
+  expect(aba).toHaveFocus();
+  expect(screen.getByRole("tabpanel", { name: "Imagem" })).toBeVisible();
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Enviar uma imagem" })).not.toBeInTheDocument();
+
+  await abrirAba("Câmera");
+  expect(resumirTela()).toEqual(PARADA);
 });
 
 test("no App, uma leitura que termina depois da troca de aba é descartada", async () => {

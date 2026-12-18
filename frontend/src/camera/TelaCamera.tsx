@@ -1,12 +1,14 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { INTERVALO_LEITURA_CAMERA_MS } from "../config";
+import { AvisoCamera } from "./AvisoCamera";
 import { decodificarQuadro, type CodigoLido } from "./decodificador";
 import { useCamera } from "./useCamera";
 
 type Props = {
   /** Recebe os códigos encontrados, ou uma lista vazia quando uma nova leitura começa. */
   aoLer: (codigos: CodigoLido[]) => void;
+  aoEnviarImagem: () => void;
 };
 
 /** Situação das leituras enquanto a câmera está ligada. */
@@ -37,9 +39,10 @@ function removerRepetidos(codigos: CodigoLido[]) {
 const esperarIntervalo = () =>
   new Promise((resolver) => setTimeout(resolver, INTERVALO_LEITURA_CAMERA_MS));
 
-export function TelaCamera({ aoLer }: Props) {
+export function TelaCamera({ aoLer, aoEnviarImagem }: Props) {
   const { estado, iniciar, parar } = useCamera();
   const [leitura, setLeitura] = useState<Leitura>("lendo");
+  const [tentativa, setTentativa] = useState(0);
   const refVideo = useRef<HTMLVideoElement>(null);
   const refBotaoCamera = useRef<HTMLButtonElement>(null);
 
@@ -91,6 +94,7 @@ export function TelaCamera({ aoLer }: Props) {
   }, [lendo, stream]);
 
   function ligarCamera() {
+    setTentativa((anterior) => anterior + 1);
     setLeitura("lendo");
     void iniciar();
   }
@@ -114,11 +118,6 @@ export function TelaCamera({ aoLer }: Props) {
         <p>Inicie a câmera para ler um QR Code ou código de barras.</p>
       )}
       {estado.situacao === "iniciando" && <p>Permita o uso da câmera, se o navegador pedir.</p>}
-      {estado.situacao === "erro" && (
-        <p className="aviso" role="alert">
-          Não foi possível usar a câmera.
-        </p>
-      )}
       {lendo && <p>Aponte a câmera para o código.</p>}
       {stream && leitura === "concluida" && <p>Leitura pausada.</p>}
       {stream && leitura === "falha" && (
@@ -144,6 +143,12 @@ export function TelaCamera({ aoLer }: Props) {
           {stream ? "Desligar câmera" : "Iniciar câmera"}
         </button>
       </div>
+
+      {/* Fica depois de "Iniciar câmera", a ação principal, que mantém o foco. */}
+      {estado.situacao === "erro" && (
+        // Sem a chave, o mesmo erro repetido manteria o alerta na tela e não seria anunciado de novo.
+        <AvisoCamera key={tentativa} erro={estado.erro} aoEnviarImagem={aoEnviarImagem} />
+      )}
     </div>
   );
 }

@@ -20,6 +20,11 @@ export function App() {
   // Fica aqui, e não na tela da câmera, para sobreviver à troca de aba.
   const [codigos, setCodigos] = useState<CodigoLido[]>([]);
 
+  function irParaAba(id: IdAba) {
+    setAbaSelecionada(id);
+    document.getElementById(`aba-${id}`)?.focus();
+  }
+
   function navegarPeloTeclado(evento: KeyboardEvent, indice: number) {
     // Preserva atalhos do navegador, como Alt+seta para voltar a página.
     if (evento.altKey || evento.ctrlKey || evento.metaKey || evento.shiftKey) return;
@@ -44,9 +49,7 @@ export function App() {
     }
 
     evento.preventDefault();
-    const { id } = ABAS[destino];
-    setAbaSelecionada(id);
-    document.getElementById(`aba-${id}`)?.focus();
+    irParaAba(ABAS[destino].id);
   }
 
   return (
@@ -86,7 +89,7 @@ export function App() {
           {/* O conteúdo inativo é desmontado, para que a câmera pare ao trocar de aba. */}
           {id === abaSelecionada &&
             (id === "camera" ? (
-              <TelaCamera aoLer={setCodigos} />
+              <TelaCamera aoLer={setCodigos} aoEnviarImagem={() => irParaAba("imagem")} />
             ) : (
               <p>A leitura de imagens ainda não está disponível.</p>
             ))}
