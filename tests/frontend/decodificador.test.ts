@@ -1,0 +1,169 @@
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+
+import type { CodigoLido } from "../../frontend/src/camera/decodificador";
+
+// Tipos mínimos do Node, porque `@types/node` não está instalado.
+declare const process: {
+  getBuiltinModule(nome: "node:fs"): {
+    readFileSync(caminho: string): Uint8Array<ArrayBuffer>;
+  };
+  getBuiltinModule(nome: "node:url"): { fileURLToPath(url: string): string };
+};
+
+type CasoReferencia = { nome: string; esperado: CodigoLido[]; modulos: string[] };
+
+const { readFileSync } = process.getBuiltinModule("node:fs");
+const { fileURLToPath } = process.getBuiltinModule("node:url");
+
+function lerArquivo(caminho: string) {
+  return readFileSync(fileURLToPath(new URL(caminho, import.meta.url).href));
+}
+
+const bytesLeitor = lerArquivo(
+  "../../frontend/node_modules/zxing-wasm/dist/reader/zxing_reader.wasm",
+);
+
+// O mesmo arquivo é conferido em `tests/core/test_codigos_referencia.py`, que explica como gerá-lo.
+const casos: CasoReferencia[] = JSON.parse(
+  new TextDecoder().decode(lerArquivo("../codigosReferencia.json")),
+);
+
+// Iguais às do teste do core, para que os dois leiam a mesma imagem.
+const ESCALA = 4;
+const MARGEM = 40;
+const ALTURA_BARRAS = 50;
+
+/** Desenha os módulos ("1" é preto); uma única linha representa barras. */
+function desenhar(modulos: string[]): ImageData {
+  const linhas =
+    modulos.length === 1 ? Array<string>(ALTURA_BARRAS).fill(modulos[0]) : modulos;
+  const width = linhas[0].length * ESCALA + 2 * MARGEM;
+  const height = linhas.length * ESCALA + 2 * MARGEM;
+  const data = new Uint8ClampedArray(width * height * 4).fill(255);
+  for (let y = MARGEM; y < height - MARGEM; y++) {
+    for (let x = MARGEM; x < width - MARGEM; x++) {
+      const linha = linhas[Math.floor((y - MARGEM) / ESCALA)];
+      if (linha[Math.floor((x - MARGEM) / ESCALA)] === "1") {
+        data.fill(0, (y * width + x) * 4, (y * width + x) * 4 + 3);
+      }
+    }
+  }
+  // O jsdom não tem `ImageData`.
+  return { data, width, height, colorSpace: "srgb" } as ImageData;
+}
+
+/** Empilha dois quadros sobre um fundo branco. */
+function empilhar(acima: ImageData, abaixo: ImageData): ImageData {
+  const width = Math.max(acima.width, abaixo.width);
+  const height = acima.height + abaixo.height;
+  const data = new Uint8ClampedArray(width * height * 4).fill(255);
+  let topo = 0;
+  for (const quadro of [acima, abaixo]) {
+    for (let y = 0; y < quadro.height; y++) {
+      const inicio = y * quadro.width * 4;
+      data.set(
+        quadro.data.subarray(inicio, inicio + quadro.width * 4),
+        (topo + y) * width * 4,
+      );
+    }
+    topo += quadro.height;
+  }
+  return { data, width, height, colorSpace: "srgb" } as ImageData;
+}
+
+function obterCaso(nome: string): CasoReferencia {
+  const caso = casos.find((candidato) => candidato.nome === nome);
+  if (!caso) throw new Error(`Caso de referência não encontrado: ${nome}`);
+  return caso;
+}
+
+const qrCode = obterCaso("QR Code");
+const ean13 = obterCaso("EAN-13");
+
+const buscar = vi.fn<typeof fetch>();
+let decodificarQuadro: (quadro: ImageData) => Promise<CodigoLido[]>;
+
+/** Confere todos os pedidos, inclusive os que falharam. */
+function conferirPedidosLocais() {
+  expect(buscar).toHaveBeenCalled();
+  for (const [pedido] of buscar.mock.calls) {
+    const endereco = new URL(
+      pedido instanceof Request ? pedido.url : pedido,
+      window.location.href,
+    );
+    expect(endereco.origin).toBe(window.location.origin);
+    expect(endereco.pathname).toMatch(/\/zxing_reader\.wasm$/);
+  }
+}
+
+beforeEach(async () => {
+  buscar.mockImplementation(
+    async () =>
+      new Response(bytesLeitor, { headers: { "Content-Type": "application/wasm" } }),
+  );
+  vi.stubGlobal("fetch", buscar);
+  // O leitor carregado fica guardado no módulo; cada teste começa sem ele.
+  vi.resetModules();
+  ({ decodificarQuadro } = await import("../../frontend/src/camera/decodificador"));
+});
+
+afterEach(() => {
+  buscar.mockReset();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  vi.resetModules();
+});
+
+test.each(casos)("lê como na API: $nome", async ({ modulos, esperado }) => {
+  expect(await decodificarQuadro(desenhar(modulos))).toEqual(esperado);
+});
+
+test("lê dois códigos no mesmo quadro", async () => {
+  const codigos = await decodificarQuadro(
+    empilhar(desenhar(qrCode.modulos), desenhar(ean13.modulos)),
+  );
+
+  expect(codigos).toHaveLength(2);
+  expect(codigos).toEqual(
+    expect.arrayContaining([...qrCode.esperado, ...ean13.esperado]),
+  );
+});
+
+test("pede o leitor uma só vez, ao próprio app, mesmo com chamadas simultâneas", async () => {
+  const quadro = desenhar(qrCode.modulos);
+  expect(buscar).not.toHaveBeenCalled();
+
+  const simultaneas = await Promise.all([
+    decodificarQuadro(quadro),
+    decodificarQuadro(quadro),
+    decodificarQuadro(quadro),
+  ]);
+  const seguinte = await decodificarQuadro(quadro);
+
+  expect([...simultaneas, seguinte]).toEqual(Array(4).fill(qrCode.esperado));
+  expect(buscar).toHaveBeenCalledTimes(1);
+  conferirPedidosLocais();
+});
+
+test("falha de carregamento rejeita, e a chamada seguinte funciona", async () => {
+  // A biblioteca registra a falha no console.
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const quadro = desenhar(qrCode.modulos);
+  const respostaNormal = buscar.getMockImplementation()!;
+  buscar.mockRejectedValue(new TypeError("sem conexão"));
+
+  const falhas = await Promise.allSettled([
+    decodificarQuadro(quadro),
+    decodificarQuadro(quadro),
+  ]);
+
+  expect(falhas.map(({ status }) => status)).toEqual(["rejected", "rejected"]);
+  conferirPedidosLocais();
+
+  buscar.mockClear();
+  buscar.mockImplementation(respostaNormal);
+
+  expect(await decodificarQuadro(quadro)).toEqual(qrCode.esperado);
+  expect(buscar).toHaveBeenCalledTimes(1);
+  conferirPedidosLocais();
+});
