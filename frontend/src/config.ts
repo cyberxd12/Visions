@@ -33,3 +33,15 @@ export const INTERVALO_LEITURA_CAMERA_MS = 200;
 
 // Preferência, não exigência: a câmera pode entregar outra resolução.
 export const RESOLUCAO_DESEJADA_CAMERA = { largura: 1920, altura: 1080 } as const;
+
+// Da maior para a menor; só depois da última a resolução é reduzida.
+export const QUALIDADES_JPEG = [0.9, 0.8, 0.7] as const;
+
+// Corte extra de área: os bytes caem um pouco menos que ela, e isto evita novas tentativas.
+export const MARGEM_REDUCAO_AREA = 0.9;
+
+// Maior área de canvas aceita por alguns navegadores, como o Safari do iPhone.
+export const PIXELS_CANVAS_SEGURO = 16_777_216;
+
+// Soma as trocas de qualidade e de tamanho; garante que a redução sempre termine.
+export const LIMITE_TENTATIVAS_REDUCAO = 12;
