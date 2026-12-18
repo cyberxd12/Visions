@@ -89,3 +89,9 @@ test.each([
 ])("%s é igual à rota da API", (_nome, rota, funcao) => {
   expect(rota).toBe(extrairRota(funcao));
 });
+
+test("o tempo limite da imagem comporta o maior envio em conexão lenta", () => {
+  const BITS_POR_SEGUNDO = 500_000;
+  const envioMs = ((config.LIMITE_BYTES_IMAGEM * 8) / BITS_POR_SEGUNDO) * 1000;
+  expect(config.TEMPO_LIMITE_IMAGEM_MS).toBeGreaterThan(envioMs);
+});

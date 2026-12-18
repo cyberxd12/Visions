@@ -45,3 +45,9 @@ export const PIXELS_CANVAS_SEGURO = 16_777_216;
 
 // Soma as trocas de qualidade e de tamanho; garante que a redução sempre termine.
 export const LIMITE_TENTATIVAS_REDUCAO = 12;
+
+// Envio e resposta completos. O texto é mínimo: a folga é para a API, que pode estar iniciando.
+export const TEMPO_LIMITE_TEXTO_MS = 20_000;
+
+// 4 MB levam cerca de 70 s a 0,5 Mbit/s; o resto é para a API iniciar e ler a imagem.
+export const TEMPO_LIMITE_IMAGEM_MS = 90_000;
