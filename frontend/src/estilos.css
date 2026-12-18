@@ -74,14 +74,16 @@ h2 {
   padding: var(--espaco-g) var(--espaco-m);
 }
 
-.abas {
+.abas,
+.acoes {
   display: flex;
   flex-wrap: wrap;
   gap: var(--espaco-p);
 }
 
-.aba {
-  /* Com a fonte ampliada, as abas ficam uma sobre a outra em vez de cortar palavras. */
+.aba,
+.botao {
+  /* Com a fonte ampliada, os botões ficam um sobre o outro em vez de cortar palavras. */
   flex: 1 1 8rem;
   overflow-wrap: normal;
   min-height: var(--altura-toque);
@@ -95,10 +97,16 @@ h2 {
   cursor: pointer;
 }
 
-.aba[aria-selected="true"] {
+.aba[aria-selected="true"],
+.botao-principal {
   border-color: var(--cor-destaque);
   background: var(--cor-destaque);
   color: var(--cor-sobre-destaque);
+}
+
+.botao[aria-disabled="true"] {
+  opacity: 0.6;
+  cursor: progress;
 }
 
 /* No alto contraste do sistema, as cores acima são descartadas e a seleção sumiria. */
@@ -120,4 +128,45 @@ h2 {
 
 .cartao p {
   color: var(--cor-texto-suave);
+}
+
+.cartao .aviso {
+  color: var(--cor-texto);
+  font-weight: 600;
+}
+
+.tela-camera {
+  /* Define a largura usada em `cqi` pelo vídeo. */
+  container-type: inline-size;
+  display: grid;
+  gap: var(--espaco-m);
+}
+
+/* Acompanha o tamanho do vídeo, em pé ou deitado, para a guia ficar sempre sobre a imagem. */
+.visor {
+  position: relative;
+  width: fit-content;
+  margin: 0 auto;
+}
+
+.visor video {
+  display: block;
+  /* Com `%`, o visor não se ajustaria ao vídeo. */
+  max-width: 100cqi;
+  max-height: 70vh;
+  border-radius: var(--raio);
+  background: #000000;
+}
+
+/* Só orienta: o quadro inteiro é lido. A linha branca entre duas pretas aparece sobre qualquer imagem. */
+.guia {
+  position: absolute;
+  inset: 18% 10%;
+  border: 3px solid #ffffff;
+  border-radius: var(--raio);
+  box-shadow:
+    0 0 0 2px #000000,
+    inset 0 0 0 2px #000000;
+  forced-color-adjust: none;
+  pointer-events: none;
 }

@@ -52,7 +52,7 @@ function carregarLeitor() {
 function converterCodigo({ format, symbology, text, extra }: ReadResult): CodigoLido {
   const formatos: Partial<Record<ReadOutputBarcodeFormat | BarcodeSymbology, FormatoCodigo>> =
     FORMATOS_ZXING;
-  // Variantes, como Micro QR Code e ITF-14, só são reconhecidas pela família.
+  // Variantes, como Micro QR Code, só são reconhecidas pela família.
   const formato = (formatos[format] ?? formatos[symbology])!;
 
   // O texto do UPC-E vem expandido para 13 dígitos.

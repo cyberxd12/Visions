@@ -1,22 +1,24 @@
 import { useState, type KeyboardEvent } from "react";
 
+import type { CodigoLido } from "./camera/decodificador";
+import { TelaCamera } from "./camera/TelaCamera";
+
 const ABAS = [
-  {
-    id: "camera",
-    nome: "Câmera",
-    textoProvisorio: "A leitura pela câmera ainda não está disponível.",
-  },
-  {
-    id: "imagem",
-    nome: "Imagem",
-    textoProvisorio: "A leitura de imagens ainda não está disponível.",
-  },
+  { id: "camera", nome: "Câmera" },
+  { id: "imagem", nome: "Imagem" },
 ] as const;
 
 type IdAba = (typeof ABAS)[number]["id"];
 
+function descreverQuantidade(quantidade: number) {
+  if (quantidade === 0) return "Nenhum código lido ainda.";
+  return quantidade === 1 ? "1 código lido." : `${quantidade} códigos lidos.`;
+}
+
 export function App() {
   const [abaSelecionada, setAbaSelecionada] = useState<IdAba>("camera");
+  // Fica aqui, e não na tela da câmera, para sobreviver à troca de aba.
+  const [codigos, setCodigos] = useState<CodigoLido[]>([]);
 
   function navegarPeloTeclado(evento: KeyboardEvent, indice: number) {
     // Preserva atalhos do navegador, como Alt+seta para voltar a página.
@@ -70,25 +72,31 @@ export function App() {
         ))}
       </div>
 
-      {ABAS.map(({ id, textoProvisorio }) => (
+      {ABAS.map(({ id }) => (
         <div
           key={id}
           role="tabpanel"
           id={`painel-${id}`}
           className="cartao"
           aria-labelledby={`aba-${id}`}
-          tabIndex={0}
+          // Só recebe foco o painel que não tem controles focáveis.
+          tabIndex={id === "camera" ? undefined : 0}
           hidden={id !== abaSelecionada}
         >
           {/* O conteúdo inativo é desmontado, para que a câmera pare ao trocar de aba. */}
-          {id === abaSelecionada && <p>{textoProvisorio}</p>}
+          {id === abaSelecionada &&
+            (id === "camera" ? (
+              <TelaCamera aoLer={setCodigos} />
+            ) : (
+              <p>A leitura de imagens ainda não está disponível.</p>
+            ))}
         </div>
       ))}
 
       <section className="cartao" aria-labelledby="titulo-resultados">
         <h2 id="titulo-resultados">Resultados</h2>
         {/* Só esta mensagem curta é anunciada pelos leitores de tela. */}
-        <p role="status">Nenhum código lido ainda.</p>
+        <p role="status">{descreverQuantidade(codigos.length)}</p>
       </section>
     </main>
   );

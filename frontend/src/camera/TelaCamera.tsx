@@ -1,0 +1,149 @@
+import { useEffect, useEffectEvent, useRef, useState } from "react";
+
+import { INTERVALO_LEITURA_CAMERA_MS } from "../config";
+import { decodificarQuadro, type CodigoLido } from "./decodificador";
+import { useCamera } from "./useCamera";
+
+type Props = {
+  /** Recebe os códigos encontrados, ou uma lista vazia quando uma nova leitura começa. */
+  aoLer: (codigos: CodigoLido[]) => void;
+};
+
+/** Situação das leituras enquanto a câmera está ligada. */
+type Leitura = "lendo" | "concluida" | "falha";
+
+function capturarQuadro(video: HTMLVideoElement, canvas: HTMLCanvasElement): ImageData | null {
+  const { videoWidth: largura, videoHeight: altura } = video;
+  if (video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA || !largura || !altura) return null;
+
+  // Mudar o tamanho realoca o canvas; a resolução só muda, por exemplo, ao girar o aparelho.
+  if (canvas.width !== largura) canvas.width = largura;
+  if (canvas.height !== altura) canvas.height = altura;
+
+  const contexto = canvas.getContext("2d", { willReadFrequently: true });
+  if (!contexto) throw new Error("O navegador não permitiu capturar o quadro.");
+  contexto.drawImage(video, 0, 0);
+  return contexto.getImageData(0, 0, largura, altura);
+}
+
+/** Em imagens difíceis, o leitor pode devolver o mesmo código mais de uma vez. */
+function removerRepetidos(codigos: CodigoLido[]) {
+  return codigos.filter(
+    ({ texto, formato }, indice) =>
+      codigos.findIndex((outro) => outro.texto === texto && outro.formato === formato) === indice,
+  );
+}
+
+const esperarIntervalo = () =>
+  new Promise((resolver) => setTimeout(resolver, INTERVALO_LEITURA_CAMERA_MS));
+
+export function TelaCamera({ aoLer }: Props) {
+  const { estado, iniciar, parar } = useCamera();
+  const [leitura, setLeitura] = useState<Leitura>("lendo");
+  const refVideo = useRef<HTMLVideoElement>(null);
+  const refBotaoCamera = useRef<HTMLButtonElement>(null);
+
+  const stream = estado.situacao === "ligada" ? estado.stream : null;
+  const lendo = stream !== null && leitura === "lendo";
+
+  const avisarLeitura = useEffectEvent(aoLer);
+
+  useEffect(() => {
+    const video = refVideo.current;
+    if (!lendo || !video) return;
+
+    let ativo = true;
+    const canvas = document.createElement("canvas");
+
+    async function lerQuadros(video: HTMLVideoElement) {
+      try {
+        await video.play();
+        while (ativo) {
+          // Espera também antes do primeiro quadro: ao retomar, o vídeo ainda mostra o já lido.
+          await esperarIntervalo();
+          if (!ativo) return;
+
+          const quadro = capturarQuadro(video, canvas);
+          const codigos = quadro ? await decodificarQuadro(quadro) : [];
+          if (ativo && codigos.length > 0) {
+            avisarLeitura(removerRepetidos(codigos));
+            setLeitura("concluida");
+            return;
+          }
+        }
+      } catch {
+        // Pausar o vídeo antes de ele começar também rejeita `play()`; nesse caso, não há falha.
+        if (ativo) setLeitura("falha");
+      }
+    }
+
+    // Atribuir de novo o mesmo stream reiniciaria o vídeo.
+    if (video.srcObject !== stream) video.srcObject = stream;
+    avisarLeitura([]);
+    void lerQuadros(video);
+
+    return () => {
+      ativo = false;
+      video.pause();
+      // O Safari limita a memória total dos canvas e demora a liberá-la.
+      canvas.width = 0;
+    };
+  }, [lendo, stream]);
+
+  function ligarCamera() {
+    setLeitura("lendo");
+    void iniciar();
+  }
+
+  function lerDeNovo() {
+    // Este botão some ao retomar a leitura, e o foco se perderia.
+    refBotaoCamera.current?.focus();
+    setLeitura("lendo");
+  }
+
+  return (
+    <div className="tela-camera">
+      {stream && (
+        <div className="visor">
+          <video ref={refVideo} aria-label="Imagem da câmera" playsInline muted />
+          {lendo && <div className="guia" aria-hidden="true" />}
+        </div>
+      )}
+
+      {estado.situacao === "parada" && (
+        <p>Inicie a câmera para ler um QR Code ou código de barras.</p>
+      )}
+      {estado.situacao === "iniciando" && <p>Permita o uso da câmera, se o navegador pedir.</p>}
+      {estado.situacao === "erro" && (
+        <p className="aviso" role="alert">
+          Não foi possível usar a câmera.
+        </p>
+      )}
+      {lendo && <p>Aponte a câmera para o código.</p>}
+      {stream && leitura === "concluida" && <p>Leitura pausada.</p>}
+      {stream && leitura === "falha" && (
+        <p className="aviso" role="alert">
+          Não foi possível ler os códigos. Tente de novo.
+        </p>
+      )}
+
+      <div className="acoes">
+        {stream && !lendo && (
+          <button type="button" className="botao botao-principal" onClick={lerDeNovo}>
+            Ler de novo
+          </button>
+        )}
+        {/* Um só elemento para ligar e desligar, para que o foco permaneça nele. */}
+        <button
+          ref={refBotaoCamera}
+          type="button"
+          className={stream ? "botao" : "botao botao-principal"}
+          aria-disabled={estado.situacao === "iniciando"}
+          onClick={stream ? parar : ligarCamera}
+        >
+          {stream ? "Desligar câmera" : "Iniciar câmera"}
+        </button>
+      </div>
+    </div>
+  );
+}
