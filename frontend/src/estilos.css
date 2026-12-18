@@ -257,6 +257,32 @@ a.botao {
   line-height: 1.25;
 }
 
+.lista-campos {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--espaco-m);
+  margin: 0;
+}
+
+.lista-campos dt {
+  color: var(--cor-texto-suave);
+}
+
+.lista-campos dd {
+  margin: 0;
+  font-weight: 600;
+}
+
+.lista-campos dd + dd,
+.lista-campos .acoes,
+.lista-campos .aviso {
+  margin-top: var(--espaco-p);
+}
+
+.lista-campos bdi {
+  white-space: pre-wrap;
+}
+
 /* O caractere continua no texto, para ser copiado na seleção manual; só a marca aparece. */
 .caractere-oculto {
   /* Isola totalmente a direção, até de um U+2069, que fecharia o isolamento do `bdi`. */
