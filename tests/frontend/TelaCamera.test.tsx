@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen, within } from "@testing-library/react";
 import { StrictMode } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
@@ -588,7 +588,8 @@ test("ler de novo passa o foco a Desligar câmera", async () => {
   expect(obterBotao("Desligar câmera")).toHaveFocus();
 });
 
-const obterContagem = () => screen.getByRole("status").textContent;
+const obterContagem = () =>
+  within(screen.getByRole("region", { name: "Resultados" })).getByRole("status").textContent;
 
 test.each([
   [[QR], "1 código lido."],

@@ -2,6 +2,7 @@ import { useState, type KeyboardEvent } from "react";
 
 import type { CodigoLido } from "./camera/decodificador";
 import { TelaCamera } from "./camera/TelaCamera";
+import { TelaImagem } from "./imagem/TelaImagem";
 
 const ABAS = [
   { id: "camera", nome: "Câmera" },
@@ -82,8 +83,6 @@ export function App() {
           id={`painel-${id}`}
           className="cartao"
           aria-labelledby={`aba-${id}`}
-          // Só recebe foco o painel que não tem controles focáveis.
-          tabIndex={id === "camera" ? undefined : 0}
           hidden={id !== abaSelecionada}
         >
           {/* O conteúdo inativo é desmontado, para que a câmera pare ao trocar de aba. */}
@@ -91,7 +90,7 @@ export function App() {
             (id === "camera" ? (
               <TelaCamera aoLer={setCodigos} aoEnviarImagem={() => irParaAba("imagem")} />
             ) : (
-              <p>A leitura de imagens ainda não está disponível.</p>
+              <TelaImagem />
             ))}
         </div>
       ))}
