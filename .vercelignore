@@ -1,0 +1,16 @@
+# Com este arquivo, a Vercel não consulta o .gitignore. Por isso nada é enviado,
+# a não ser o que está liberado aqui: documentação, testes e .env ficam só no computador.
+/*
+!/.python-version
+!/frontend
+!/requirements.txt
+!/src
+!/vercel.json
+
+# Gerados localmente ou só usados nos testes
+node_modules
+dist
+__pycache__
+.env*
+/frontend/preparacaoTestes.ts
+/frontend/tsconfig.testes.json
