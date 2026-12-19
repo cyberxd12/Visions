@@ -1,13 +1,13 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
-import { removerRepetidos } from "../codigos";
 import { INTERVALO_LEITURA_CAMERA_MS } from "../config";
+import { criarAcumulador } from "./acumulador";
 import { AvisoCamera } from "./AvisoCamera";
 import { decodificarQuadro, type CodigoLido } from "./decodificador";
 import { useCamera } from "./useCamera";
 
 type Props = {
-  /** Recebe os códigos encontrados, ou uma lista vazia quando uma nova leitura começa. */
+  /** Recebe todos os códigos ao fim da leitura, ou uma lista vazia quando uma nova começa. */
   aoLer: (codigos: CodigoLido[]) => void;
   aoEnviarImagem: () => void;
 };
@@ -50,6 +50,7 @@ export function TelaCamera({ aoLer, aoEnviarImagem }: Props) {
 
     let ativo = true;
     const canvas = document.createElement("canvas");
+    const acumulador = criarAcumulador();
 
     async function lerQuadros(video: HTMLVideoElement) {
       try {
@@ -60,9 +61,18 @@ export function TelaCamera({ aoLer, aoEnviarImagem }: Props) {
           if (!ativo) return;
 
           const quadro = capturarQuadro(video, canvas);
-          const codigos = quadro ? await decodificarQuadro(quadro) : [];
-          if (ativo && codigos.length > 0) {
-            avisarLeitura(removerRepetidos(codigos));
+          // Sem imagem não houve análise, e o acumulador contaria uma lista vazia como quadro.
+          if (!quadro) continue;
+
+          const codigos = await decodificarQuadro(quadro);
+          if (!ativo) return;
+
+          const { confirmados, deveConcluir } = acumulador.adicionarQuadro(
+            codigos,
+            performance.now(),
+          );
+          if (deveConcluir) {
+            avisarLeitura(confirmados);
             setLeitura("concluida");
             return;
           }
