@@ -221,6 +221,7 @@ const resumirTela = () => ({
   botoes: [...document.querySelectorAll(".tela-camera button")].map((b) => b.textContent),
   video: document.querySelector("video") !== null,
   guia: document.querySelector(".guia") !== null,
+  contornos: document.querySelectorAll(".contorno-codigos g").length,
 });
 
 const TEXTO_FALHA = "Não foi possível ler os códigos. Tente de novo.";
@@ -231,6 +232,7 @@ const PARADA = {
   botoes: ["Iniciar câmera"],
   video: false,
   guia: false,
+  contornos: 0,
 };
 const INICIANDO = { ...PARADA, textos: ["Permita o uso da câmera, se o navegador pedir."] };
 const LENDO = {
@@ -239,10 +241,13 @@ const LENDO = {
   botoes: ["Desligar câmera"],
   video: true,
   guia: true,
+  contornos: 0,
 };
-const ENCONTRADOS = (quantidade: number) => ({
+/** `contornos` conta só os códigos visíveis no último quadro. */
+const ENCONTRADOS = (quantidade: number, contornos: number) => ({
   ...LENDO,
   textos: [quantidade === 1 ? "1 código encontrado." : `${quantidade} códigos encontrados.`],
+  contornos,
 });
 const LIDA = {
   ...LENDO,
@@ -273,7 +278,7 @@ test("passa de parada a iniciando, lendo, lida e parada", async () => {
   expect(obterBotao("Desligar câmera")).toHaveAttribute("aria-disabled", "false");
 
   await ler(QR);
-  expect(resumirTela()).toEqual(ENCONTRADOS(1));
+  expect(resumirTela()).toEqual(ENCONTRADOS(1, 1));
   await avancar(ATE_CONCLUIR);
   expect(resumirTela()).toEqual(LIDA);
 
@@ -505,7 +510,7 @@ test("só conclui depois da espera completa, reiniciada por um código novo", as
   decodificar.mockResolvedValue(localizar([QR, EAN]));
 
   await avancar(ATE_CONCLUIR - 1);
-  expect(resumirTela()).toEqual(ENCONTRADOS(2));
+  expect(resumirTela()).toEqual(ENCONTRADOS(2, 2));
   expect(aoLer.mock.calls).toEqual([[[]]]);
 
   await avancar(1);
@@ -553,7 +558,7 @@ test("um quadro demorado não conclui a leitura sozinho", async () => {
   const demorada = await iniciarDecodificacao();
   await avancar(ATE_CONCLUIR * 2);
   await demorada.resolver();
-  expect(resumirTela()).toEqual(ENCONTRADOS(1));
+  expect(resumirTela()).toEqual(ENCONTRADOS(1, 0));
 
   await avancar(INTERVALO * (MINIMO_QUADROS_SEM_CODIGO_NOVO - 1));
   expect(resumirTela()).toEqual(LIDA);
@@ -567,12 +572,12 @@ test("quadro não capturado não conta para concluir", async () => {
   video.readyState = HTMLMediaElement.HAVE_METADATA;
   await avancar(ATE_CONCLUIR * 2);
   expect(decodificar).toHaveBeenCalledTimes(1);
-  expect(resumirTela()).toEqual(ENCONTRADOS(1));
+  expect(resumirTela()).toEqual(ENCONTRADOS(1, 1));
 
   // O tempo já passou, mas ainda faltam os quadros analisados.
   video.readyState = HTMLMediaElement.HAVE_ENOUGH_DATA;
   await avancar(INTERVALO * (MINIMO_QUADROS_SEM_CODIGO_NOVO - 1));
-  expect(resumirTela()).toEqual(ENCONTRADOS(1));
+  expect(resumirTela()).toEqual(ENCONTRADOS(1, 0));
   await avancar(INTERVALO);
   expect(resumirTela()).toEqual(LIDA);
   expect(aoLer.mock.calls).toEqual([[[]], [[QR]]]);
@@ -582,7 +587,7 @@ test("ITF visto uma só vez não entra; visto em dois quadros, entra", async () 
   montarTela();
   await ligar();
   await ler(ITF, QR);
-  expect(resumirTela()).toEqual(ENCONTRADOS(1));
+  expect(resumirTela()).toEqual(ENCONTRADOS(1, 1));
   await avancar(ATE_CONCLUIR);
   expect(aoLer.mock.calls).toEqual([[[]], [[QR]]]);
 
@@ -591,9 +596,88 @@ test("ITF visto uma só vez não entra; visto em dois quadros, entra", async () 
   await ler(ITF);
   expect(resumirTela()).toEqual(LENDO);
   await ler(ITF);
-  expect(resumirTela()).toEqual(ENCONTRADOS(1));
+  expect(resumirTela()).toEqual(ENCONTRADOS(1, 1));
   await avancar(ATE_CONCLUIR);
   expect(aoLer).toHaveBeenLastCalledWith([ITF]);
+});
+
+/** Os pontos de cada contorno; os dois polígonos de cada grupo precisam coincidir. */
+const obterContornos = () =>
+  [...document.querySelectorAll(".contorno-codigos g")].map((grupo) => {
+    const [pontos, ...outros] = new Set(
+      [...grupo.querySelectorAll("polygon")].map((poligono) => poligono.getAttribute("points")),
+    );
+    expect(outros).toEqual([]);
+    return pontos;
+  });
+
+const PRIMEIRA_POSICAO = "0,10 50,12 48,60 2,58";
+const SEGUNDA_POSICAO = "100,10 150,12 148,60 102,58";
+
+test("o contorno acompanha os códigos do último quadro e some quando eles saem", async () => {
+  montarTela();
+  await ligar();
+  await ler(QR, EAN);
+  expect(obterContornos()).toEqual([PRIMEIRA_POSICAO, SEGUNDA_POSICAO]);
+
+  // O QR sai, e o EAN muda de lugar.
+  await ler(EAN);
+  expect(obterContornos()).toEqual([PRIMEIRA_POSICAO]);
+  expect(resumirTela()).toEqual(ENCONTRADOS(2, 1));
+
+  await ler();
+  expect(document.querySelector(".contorno-codigos")).toBeNull();
+  expect(resumirTela()).toEqual(ENCONTRADOS(2, 0));
+
+  await ler(QR);
+  expect(resumirTela()).toEqual(ENCONTRADOS(2, 1));
+});
+
+test("ITF só é contornado depois de confirmado", async () => {
+  montarTela();
+  await ligar();
+  await ler(QR, ITF);
+  expect(obterContornos()).toEqual([PRIMEIRA_POSICAO]);
+
+  await ler(QR, ITF);
+  expect(obterContornos()).toEqual([PRIMEIRA_POSICAO, SEGUNDA_POSICAO]);
+});
+
+test("o contorno usa o tamanho do quadro lido, inclusive quando a resolução muda", async () => {
+  montarTela();
+  await ligar();
+
+  for (const [largura, altura] of [[640, 480], [480, 640]]) {
+    Object.assign(video, { largura, altura });
+    await ler(QR);
+    const contorno = document.querySelector(".visor .contorno-codigos");
+    expect(contorno).toHaveAttribute("viewBox", `0 0 ${largura} ${altura}`);
+    expect(contorno).toHaveAttribute("aria-hidden", "true");
+  }
+});
+
+test.each<[string, object, () => Promise<unknown>]>([
+  ["ao concluir", LIDA, () => avancar(ATE_CONCLUIR)],
+  ["ao falhar", LIDA, () => {
+    decodificar.mockRejectedValueOnce(new Error("simulada"));
+    return avancar(INTERVALO);
+  }],
+  ["ao desligar", PARADA, () => clicar("Desligar câmera")],
+])("o contorno some %s e não volta na leitura seguinte", async (_nome, final, terminar) => {
+  montarTela();
+  await ligar();
+  // O código continua à vista até o fim.
+  decodificar.mockResolvedValue(localizar([QR]));
+  await avancar(INTERVALO);
+  expect(resumirTela()).toEqual(ENCONTRADOS(1, 1));
+
+  await terminar();
+  expect(resumirTela()).toEqual(final);
+
+  decodificar.mockResolvedValue([]);
+  if (final === PARADA) await ligar();
+  else await clicar("Ler de novo");
+  expect(resumirTela()).toEqual(LENDO);
 });
 
 test("o contador muda com os códigos, no mesmo elemento anunciado", async () => {
@@ -640,7 +724,7 @@ test("ler de novo limpa a lista e retoma sem pedir a câmera outra vez", async (
   await avancar(1);
   expect(decodificar).toHaveBeenCalledTimes(quadros + 1);
   // O código da leitura anterior não entra na contagem nem na entrega.
-  expect(resumirTela()).toEqual(ENCONTRADOS(1));
+  expect(resumirTela()).toEqual(ENCONTRADOS(1, 1));
   await avancar(ATE_CONCLUIR);
   expect(aoLer.mock.calls).toEqual([[[]], [[EAN]]]);
   expect(getUserMedia).toHaveBeenCalledTimes(1);
@@ -722,7 +806,7 @@ test.each<[string, () => Promise<unknown>]>([
   await ligar();
   expect(resumirTela()).toEqual(LENDO);
   await ler(EAN);
-  expect(resumirTela()).toEqual(ENCONTRADOS(1));
+  expect(resumirTela()).toEqual(ENCONTRADOS(1, 1));
   await clicar("Desligar câmera");
   expect(aoLer.mock.calls).toEqual([[[]], [[QR]], [[]], [[EAN]]]);
 });
@@ -979,7 +1063,7 @@ test.each([
   render(<App />, { wrapper });
   const { track } = await ligar();
   await ler(QR, EAN);
-  expect(resumirTela()).toEqual(ENCONTRADOS(2));
+  expect(resumirTela()).toEqual(ENCONTRADOS(2, 2));
 
   await abrirAba("Imagem");
   await avancar(ATE_CONCLUIR * 2);
