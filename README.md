@@ -117,6 +117,7 @@ A câmera só funciona em `localhost` ou em HTTPS. Por isso, abrir o endereço d
 | Rota | Entrada | Limite |
 | :--- | :--- | :--- |
 | `POST /api/leituras/texto` | JSON com `texto` e `formato` | 7.089 caracteres |
+| `POST /api/leituras/textos` | JSON com `codigos`, uma lista de itens com `texto` e `formato` | 50 códigos, com 7.089 caracteres cada |
 | `POST /api/leituras/imagem` | Imagem no corpo da requisição, com o `Content-Type` dela | 4 MB e 64 milhões de pixels |
 
 Exemplo:
