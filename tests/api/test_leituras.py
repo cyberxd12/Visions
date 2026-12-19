@@ -13,11 +13,17 @@ from PIL import Image, ImageOps
 from starlette.types import Message, Receive, Scope, Send
 
 from src.api.main import criar_aplicacao
-from src.config.constants import LIMITE_BYTES_IMAGEM, LIMITE_CARACTERES_TEXTO, Ambiente
+from src.config.constants import (
+    LIMITE_BYTES_IMAGEM,
+    LIMITE_CARACTERES_TEXTO,
+    LIMITE_CODIGOS_ENVIO,
+    Ambiente,
+)
 from src.config.settings import Settings
 from src.core.modelos import CodigoDecodificado
 
 ROTA_TEXTO = "/api/leituras/texto"
+ROTA_TEXTOS = "/api/leituras/textos"
 ROTA_IMAGEM = "/api/leituras/imagem"
 SEGREDO = "segredo-ficticio"
 
@@ -33,58 +39,63 @@ def cliente() -> TestClient:
     return TestClient(criar_aplicacao(configuracoes))
 
 
-@pytest.mark.parametrize(
-    ("texto", "formato", "tipo", "dados"),
-    [
-        pytest.param("Olá, São João! 🎉", "qr_code", "texto", None, id="texto_acento_e_emoji"),
-        # O acento mostra que o limite conta caracteres, e não bytes.
-        pytest.param("ã" * LIMITE_CARACTERES_TEXTO, "qr_code", "texto", None, id="texto_no_limite"),
-        pytest.param(
-            "https://exemplo.test/pagina?a=1",
-            "qr_code",
-            "link",
-            {
-                "endereco": "https://exemplo.test/pagina?a=1",
-                "dominio": "exemplo.test",
-                "dominio_punycode": None,
-            },
-            id="link",
-        ),
-        pytest.param(
-            "WIFI:T:WPA;S:Rede Fictícia;P:senha-ficticia;;",
-            "qr_code",
-            "wifi",
-            {"rede": "Rede Fictícia", "seguranca": "WPA", "senha": "senha-ficticia"},
-            id="wifi",
-        ),
-        pytest.param(
-            "BEGIN:VCARD\r\nVERSION:3.0\r\nFN:José Fictício\r\nTEL:+5500000000000\r\n"
-            "EMAIL:jose@exemplo.test\r\nEND:VCARD",
-            "qr_code",
-            "contato",
-            {
-                "nome": "José Fictício",
-                "telefones": ["+5500000000000"],
-                "emails": ["jose@exemplo.test"],
-            },
-            id="contato",
-        ),
-        pytest.param(
-            PIX,
-            "qr_code",
-            "pix",
-            {"recebedor": "Ana", "cidade": "Vila", "valor": "1234.56"},
-            id="pix_com_valor_em_texto",
-        ),
-        pytest.param(
-            BOLETO,
-            "itf",
-            "boleto",
-            {"codigo": BOLETO, "linha_digitavel": LINHA_BOLETO},
-            id="boleto",
-        ),
-    ],
-)
+def criar_lote(textos: list[str]) -> dict[str, object]:
+    """Monta o corpo da rota de vários códigos, todos QR Codes."""
+    return {"codigos": [{"texto": texto, "formato": "qr_code"} for texto in textos]}
+
+
+CASOS_INTERPRETADOS = [
+    pytest.param("Olá, São João! 🎉", "qr_code", "texto", None, id="texto_acento_e_emoji"),
+    # O acento mostra que o limite conta caracteres, e não bytes.
+    pytest.param("ã" * LIMITE_CARACTERES_TEXTO, "qr_code", "texto", None, id="texto_no_limite"),
+    pytest.param(
+        "https://exemplo.test/pagina?a=1",
+        "qr_code",
+        "link",
+        {
+            "endereco": "https://exemplo.test/pagina?a=1",
+            "dominio": "exemplo.test",
+            "dominio_punycode": None,
+        },
+        id="link",
+    ),
+    pytest.param(
+        "WIFI:T:WPA;S:Rede Fictícia;P:senha-ficticia;;",
+        "qr_code",
+        "wifi",
+        {"rede": "Rede Fictícia", "seguranca": "WPA", "senha": "senha-ficticia"},
+        id="wifi",
+    ),
+    pytest.param(
+        "BEGIN:VCARD\r\nVERSION:3.0\r\nFN:José Fictício\r\nTEL:+5500000000000\r\n"
+        "EMAIL:jose@exemplo.test\r\nEND:VCARD",
+        "qr_code",
+        "contato",
+        {
+            "nome": "José Fictício",
+            "telefones": ["+5500000000000"],
+            "emails": ["jose@exemplo.test"],
+        },
+        id="contato",
+    ),
+    pytest.param(
+        PIX,
+        "qr_code",
+        "pix",
+        {"recebedor": "Ana", "cidade": "Vila", "valor": "1234.56"},
+        id="pix_com_valor_em_texto",
+    ),
+    pytest.param(
+        BOLETO,
+        "itf",
+        "boleto",
+        {"codigo": BOLETO, "linha_digitavel": LINHA_BOLETO},
+        id="boleto",
+    ),
+]
+
+
+@pytest.mark.parametrize(("texto", "formato", "tipo", "dados"), CASOS_INTERPRETADOS)
 def test_texto_interpretado(
     cliente: TestClient, texto: str, formato: str, tipo: str, dados: dict[str, object] | None
 ) -> None:
@@ -97,32 +108,30 @@ def test_texto_interpretado(
     }
 
 
-@pytest.mark.parametrize(
-    "corpo",
-    [
-        pytest.param(json.dumps({"texto": "", "formato": "qr_code"}), id="texto_vazio"),
-        pytest.param(
-            json.dumps(
-                {"texto": SEGREDO.ljust(LIMITE_CARACTERES_TEXTO + 1, "a"), "formato": "qr_code"}
-            ),
-            id="texto_acima_do_limite",
+CORPOS_RECUSADOS = [
+    pytest.param(json.dumps({"texto": "", "formato": "qr_code"}), id="texto_vazio"),
+    pytest.param(
+        json.dumps(
+            {"texto": SEGREDO.ljust(LIMITE_CARACTERES_TEXTO + 1, "a"), "formato": "qr_code"}
         ),
-        pytest.param(
-            json.dumps({"texto": SEGREDO, "formato": f"formato-{SEGREDO}"}),
-            id="formato_desconhecido",
-        ),
-        pytest.param(
-            json.dumps({"texto": SEGREDO, "formato": "qr_code", f"extra-{SEGREDO}": SEGREDO}),
-            id="campo_a_mais",
-        ),
-        # O `\ud800` segue escapado no corpo, pois não pode ser codificado em UTF-8.
-        pytest.param(
-            rf'{{"texto": "{SEGREDO}\ud800", "formato": "qr_code"}}', id="surrogate_isolado"
-        ),
-        pytest.param(f'{{"texto": "{SEGREDO}", "formato": ', id="json_malformado"),
-        pytest.param("", id="corpo_ausente"),
-    ],
-)
+        id="texto_acima_do_limite",
+    ),
+    pytest.param(
+        json.dumps({"texto": SEGREDO, "formato": f"formato-{SEGREDO}"}),
+        id="formato_desconhecido",
+    ),
+    pytest.param(
+        json.dumps({"texto": SEGREDO, "formato": "qr_code", f"extra-{SEGREDO}": SEGREDO}),
+        id="campo_a_mais",
+    ),
+    # O `\ud800` segue escapado no corpo, pois não pode ser codificado em UTF-8.
+    pytest.param(rf'{{"texto": "{SEGREDO}\ud800", "formato": "qr_code"}}', id="surrogate_isolado"),
+    pytest.param(f'{{"texto": "{SEGREDO}", "formato": ', id="json_malformado"),
+    pytest.param("", id="corpo_ausente"),
+]
+
+
+@pytest.mark.parametrize("corpo", CORPOS_RECUSADOS)
 def test_entrada_recusada(
     cliente: TestClient, corpo: str, conferir_erro: Callable[..., None]
 ) -> None:
@@ -133,8 +142,76 @@ def test_entrada_recusada(
     conferir_erro(resposta, 422, "entrada_invalida")
 
 
+def test_textos_interpretados_na_ordem_com_repetidos(cliente: TestClient) -> None:
+    leituras = [
+        dict(zip(("texto", "formato", "tipo", "dados"), caso.values, strict=True))
+        for caso in CASOS_INTERPRETADOS
+    ]
+    # Repetidos vizinhos e distantes: nenhum pode ser descartado.
+    leituras = [leituras[-1], *leituras, leituras[-1]]
+    codigos = [{campo: leitura[campo] for campo in ("texto", "formato")} for leitura in leituras]
+
+    resposta = cliente.post(ROTA_TEXTOS, json={"codigos": codigos})
+
+    assert resposta.status_code == 200
+    assert resposta.headers["content-type"] == "application/json"
+    assert resposta.json() == {"leituras": leituras}
+
+
+@pytest.mark.parametrize("quantidade", [1, LIMITE_CODIGOS_ENVIO])
+def test_quantidade_de_textos_aceita(cliente: TestClient, quantidade: int) -> None:
+    textos = [f"código {numero}" for numero in range(quantidade)]
+
+    resposta = cliente.post(ROTA_TEXTOS, json=criar_lote(textos))
+
+    assert resposta.status_code == 200
+    assert [leitura["texto"] for leitura in resposta.json()["leituras"]] == textos
+
+
+@pytest.mark.parametrize(
+    "corpo",
+    [
+        pytest.param({"codigos": []}, id="sem_codigos"),
+        pytest.param(criar_lote([SEGREDO] * (LIMITE_CODIGOS_ENVIO + 1)), id="acima_do_limite"),
+        pytest.param({**criar_lote([SEGREDO]), f"extra-{SEGREDO}": SEGREDO}, id="campo_a_mais"),
+        pytest.param({"codigos": SEGREDO}, id="codigos_em_texto"),
+        pytest.param({"texto": SEGREDO, "formato": "qr_code"}, id="corpo_da_rota_de_um_codigo"),
+    ],
+)
+def test_lote_recusado(
+    cliente: TestClient, corpo: dict[str, object], conferir_erro: Callable[..., None]
+) -> None:
+    conferir_erro(cliente.post(ROTA_TEXTOS, json=corpo), 422, "entrada_invalida")
+
+
+@pytest.mark.parametrize("item", CORPOS_RECUSADOS)
+def test_item_invalido_recusa_o_lote(
+    cliente: TestClient, item: str, conferir_erro: Callable[..., None]
+) -> None:
+    valido = json.dumps({"texto": SEGREDO, "formato": "qr_code"})
+    corpo = f'{{"codigos": [{valido}, {item}, {valido}]}}'
+
+    resposta = cliente.post(
+        ROTA_TEXTOS, content=corpo.encode(), headers={"content-type": "application/json"}
+    )
+
+    conferir_erro(resposta, 422, "entrada_invalida")
+
+
+@pytest.mark.parametrize(
+    ("rota", "corpo", "funcao"),
+    [
+        pytest.param(
+            ROTA_TEXTO, {"texto": SEGREDO, "formato": "qr_code"}, "ler_texto", id="um_codigo"
+        ),
+        pytest.param(ROTA_TEXTOS, criar_lote([SEGREDO]), "ler_textos", id="varios_codigos"),
+    ],
+)
 def test_falha_inesperada_do_core(
     cliente: TestClient,
+    rota: str,
+    corpo: dict[str, object],
+    funcao: str,
     monkeypatch: pytest.MonkeyPatch,
     conferir_erro: Callable[..., None],
     listar_falhas: Callable[[], list[str]],
@@ -144,13 +221,13 @@ def test_falha_inesperada_do_core(
 
     monkeypatch.setattr("src.api.rotas.leituras.interpretar_conteudo", falhar)
 
-    resposta = cliente.post(ROTA_TEXTO, json={"texto": SEGREDO, "formato": "qr_code"})
+    resposta = cliente.post(rota, json=corpo)
 
     conferir_erro(resposta, 500, "erro_interno")
     [falha] = listar_falhas()
     assert "RuntimeError" in falha
     assert "src/api/rotas/leituras.py:" in falha
-    assert "(ler_texto)" in falha
+    assert f"({funcao})" in falha
 
 
 def gerar_codigo(texto: str, formato: str = "QRCode") -> Image.Image:
@@ -229,7 +306,7 @@ def test_imagem_interpretada(cliente: TestClient, formato: str, tipo: str) -> No
     }
 
 
-@pytest.mark.parametrize("rota", [ROTA_TEXTO, ROTA_IMAGEM])
+@pytest.mark.parametrize("rota", [ROTA_TEXTO, ROTA_TEXTOS, ROTA_IMAGEM])
 def test_leitura_com_sucesso_nao_registra_o_conteudo(
     cliente: TestClient,
     rota: str,
@@ -240,6 +317,8 @@ def test_leitura_com_sucesso_nao_registra_o_conteudo(
 
     if rota == ROTA_TEXTO:
         resposta = cliente.post(rota, json={"texto": texto, "formato": "qr_code"})
+    elif rota == ROTA_TEXTOS:
+        resposta = cliente.post(rota, json=criar_lote([texto]))
     else:
         resposta = enviar_imagem(cliente, gerar_bytes(gerar_codigo(texto)))
 
