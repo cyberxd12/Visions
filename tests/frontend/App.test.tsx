@@ -456,6 +456,10 @@ async function iniciarImagem() {
   imagensEscolhidas++;
   await escolherArquivo("image/jpeg");
   await waitFor(() => expect(enviarImagem).toHaveBeenCalledTimes(imagensEscolhidas));
+  // A prévia recebe o `src` em um efeito, que pode rodar depois do envio.
+  await waitFor(() =>
+    expect(within(obterPainel("Imagem")).getByRole("img")).toHaveAttribute("src"),
+  );
   return {
     sinal: vi.mocked(enviarImagem).mock.lastCall![1]!,
     responder: (leituras: Leitura[]) => act(async () => resolver(leituras)),
