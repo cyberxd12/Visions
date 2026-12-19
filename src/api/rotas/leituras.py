@@ -5,11 +5,17 @@ from fastapi.concurrency import run_in_threadpool
 from starlette.requests import ClientDisconnect
 
 from src.api.erros import criar_resposta_erro
-from src.api.schemas import CodigoErro, EntradaTexto, RespostaErro, RespostaLeituras
+from src.api.schemas import (
+    CodigoErro,
+    EntradaTexto,
+    EntradaTextos,
+    RespostaErro,
+    RespostaLeituras,
+)
 from src.config.constants import LIMITE_BYTES_IMAGEM, TipoImagem
 from src.core.decodificador import decodificar_imagem
 from src.core.interpretador import interpretar_conteudo
-from src.core.modelos import CodigoDecodificado, ErroImagemInvalida
+from src.core.modelos import CodigoDecodificado, ConteudoInterpretado, ErroImagemInvalida
 
 roteador = APIRouter(prefix="/api/leituras", tags=["leituras"])
 
@@ -32,12 +38,19 @@ _CORPO_IMAGEM = {
 }
 
 
-# Função síncrona: o FastAPI a executa fora do loop assíncrono.
+# As rotas de texto são síncronas: o FastAPI as executa fora do loop assíncrono.
 @roteador.post("/texto")
 def ler_texto(entrada: EntradaTexto) -> RespostaLeituras:
     """Interpreta o texto de um código lido pela câmera."""
-    codigo = CodigoDecodificado(texto=entrada.texto, formato=entrada.formato)
-    return RespostaLeituras.model_validate({"leituras": [interpretar_conteudo(codigo)]})
+    return _montar_resposta([interpretar_conteudo(_criar_codigo(entrada))])
+
+
+@roteador.post("/textos")
+def ler_textos(entrada: EntradaTextos) -> RespostaLeituras:
+    """Interpreta os códigos lidos pela câmera e devolve uma leitura por item, na mesma ordem."""
+    return _montar_resposta(
+        [interpretar_conteudo(_criar_codigo(codigo)) for codigo in entrada.codigos]
+    )
 
 
 # Sem formulário: no envio multipart, a imagem poderia ser gravada em disco.
@@ -89,6 +102,14 @@ async def _receber_imagem(request: Request) -> bytes | None:
 def _ler_codigos(conteudo: bytes) -> RespostaLeituras:
     """Decodifica e interpreta a imagem; é pesada e deve rodar fora do loop assíncrono."""
     codigos = decodificar_imagem(conteudo)
-    return RespostaLeituras.model_validate(
-        {"leituras": [interpretar_conteudo(codigo) for codigo in codigos]}
-    )
+    return _montar_resposta([interpretar_conteudo(codigo) for codigo in codigos])
+
+
+def _criar_codigo(entrada: EntradaTexto) -> CodigoDecodificado:
+    return CodigoDecodificado(texto=entrada.texto, formato=entrada.formato)
+
+
+# A interpretação fica em quem chama, para o log de falhas indicar a rota de origem.
+def _montar_resposta(conteudos: list[ConteudoInterpretado]) -> RespostaLeituras:
+    """Monta a resposta das rotas, na mesma ordem dos conteúdos."""
+    return RespostaLeituras.model_validate({"leituras": conteudos})
