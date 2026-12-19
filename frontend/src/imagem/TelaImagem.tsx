@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import { enviarImagem, ErroApi, type Leitura } from "../api/cliente";
 import { removerRepetidos } from "../codigos";
 import { TIPOS_IMAGEM_ACEITOS } from "../config";
+import { estaConectado, useConexao } from "../useConexao";
 import { reduzirImagem } from "./reduzirImagem";
 
 type Estado =
@@ -42,6 +43,12 @@ const DICAS_FOTO = [
 const MENSAGEM_FALHA_GENERICA =
   "Não foi possível ler a imagem. Tente novamente ou escolha outra imagem.";
 
+const FALHA_SEM_CONEXAO: Estado = {
+  situacao: "falha",
+  mensagem:
+    "A imagem não foi enviada porque a conexão caiu. Quando ela voltar, escolha a imagem de novo.",
+};
+
 /** O `setTimeout` dentro do quadro só roda depois que o navegador atualiza a tela. */
 const esperarPintura = () =>
   new Promise((resolver) => requestAnimationFrame(() => setTimeout(resolver)));
@@ -53,6 +60,7 @@ type Props = {
 
 export function TelaImagem({ aoLer }: Props) {
   const [estado, setEstado] = useState<Estado>({ situacao: "inicial" });
+  const conectado = useConexao();
   const [tentativa, setTentativa] = useState(0);
   const refLeitura = useRef<AbortController | null>(null);
 
@@ -69,14 +77,17 @@ export function TelaImagem({ aoLer }: Props) {
     aoLer([]);
     setTentativa((anterior) => anterior + 1);
     // O `accept` é só uma sugestão: o seletor permite escolher outros tipos.
-    if (TIPOS_IMAGEM_ACEITOS.some((tipo) => tipo === arquivo.type)) {
-      // Fora de um efeito, que o `StrictMode` poderia repetir, duplicando o envio.
-      void lerArquivo(arquivo, controle.signal);
-    } else {
+    if (!TIPOS_IMAGEM_ACEITOS.some((tipo) => tipo === arquivo.type)) {
       setEstado({
         situacao: "falha",
         mensagem: `Este arquivo não é aceito. Escolha uma imagem ${FORMATOS_ACEITOS}.`,
       });
+    } else if (!estaConectado()) {
+      // A conexão caiu com a janela de escolha aberta, ou o arquivo foi arrastado até o botão.
+      setEstado(FALHA_SEM_CONEXAO);
+    } else {
+      // Fora de um efeito, que o `StrictMode` poderia repetir, duplicando o envio.
+      void lerArquivo(arquivo, controle.signal);
     }
   }
 
@@ -99,6 +110,10 @@ export function TelaImagem({ aoLer }: Props) {
       return;
     }
     if (sinal.aborted) return;
+    if (!estaConectado()) {
+      setEstado(FALHA_SEM_CONEXAO);
+      return;
+    }
     setEstado({ situacao: "enviando", imagem });
 
     let leituras: Leitura[];
@@ -149,13 +164,26 @@ export function TelaImagem({ aoLer }: Props) {
         <input
           type="file"
           accept={TIPOS_IMAGEM_ACEITOS.join(",")}
-          // Sem limpar, escolher o mesmo arquivo de novo não geraria `change`.
+          // Com `disabled`, o foco se perderia quando a conexão caísse.
+          aria-disabled={!conectado}
+          aria-describedby={conectado ? undefined : "motivo-envio-desativado"}
           onClick={(evento) => {
+            // Vale também para o teclado, que abre a janela por um clique.
+            if (!estaConectado()) {
+              evento.preventDefault();
+              return;
+            }
+            // Sem limpar, escolher o mesmo arquivo de novo não geraria `change`.
             evento.currentTarget.value = "";
           }}
           onChange={escolherArquivo}
         />
       </label>
+      {!conectado && (
+        <p id="motivo-envio-desativado">
+          O envio de imagem está desativado até a conexão voltar.
+        </p>
+      )}
 
       {"imagem" in estado && estado.imagem && <Previa imagem={estado.imagem} />}
     </div>

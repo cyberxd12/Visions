@@ -7,6 +7,7 @@ import { enviarImagem, enviarTexto, ErroApi, type Leitura } from "../../frontend
 import { App } from "../../frontend/src/App";
 import type { CodigoLido } from "../../frontend/src/camera/decodificador";
 import { reduzirImagem } from "../../frontend/src/imagem/reduzirImagem";
+import { definirConexao, mudarConexao } from "./simularConexao";
 
 type AoLer = (codigos: CodigoLido[]) => void;
 
@@ -587,4 +588,185 @@ test("os resultados da imagem sobrevivem à troca de aba", async () => {
     ]);
     expect(lerContagem()).toBe("2 códigos lidos.");
   }
+});
+
+const FALHA_LIDO_SEM_CONEXAO = `${AVISO_FALHA} O código foi lido sem conexão. Leia de novo quando a conexão voltar.`;
+const AVISO_QUEDA =
+  "Sem conexão com a internet. A câmera continua lendo, mas mostra só o texto dos códigos.";
+const AVISO_VOLTA = "A conexão voltou.";
+
+/** A região do aviso fica no cabeçalho, fora das abas. */
+function obterAvisoConexao() {
+  const regioes = screen.getByRole("banner").querySelectorAll<HTMLElement>("[aria-live]");
+  expect(regioes).toHaveLength(1);
+  return regioes[0];
+}
+
+test.each([
+  ["com o evento", mudarConexao],
+  ["antes de o evento chegar", definirConexao],
+])("leitura sem conexão mostra só o texto e nunca é enviada depois (%s)", async (_nome, mudar) => {
+  render(<App />);
+  mudar(false);
+
+  await entregar(LINK, EAN);
+
+  const cartoes = [
+    [LINK.texto, FALHA_LIDO_SEM_CONEXAO],
+    [EAN.texto, FALHA_LIDO_SEM_CONEXAO],
+  ];
+  expect(lerCartoes()).toEqual(cartoes);
+  expect(
+    obterResultados().getAllByRole("heading", { level: 3 }).map((titulo) => titulo.textContent),
+  ).toEqual(["Código 1: QR Code", "Código 2: EAN-13"]);
+  expect(document.querySelector("a")).toBeNull();
+  expect(lerContagem()).toBe("2 códigos lidos.");
+  expect(envios).toEqual([]);
+
+  // Nada sai do aparelho sem uma nova leitura.
+  mudar(true);
+  await abrirAba("Imagem");
+  await abrirAba("Câmera");
+  expect(envios).toEqual([]);
+  expect(lerCartoes()).toEqual(cartoes);
+
+  await entregar(LINK);
+  expect(envios.map(({ codigo }) => codigo)).toEqual([LINK]);
+  await envios[0].responder([LEITURA_LINK]);
+  expect(lerCartoes()).toEqual([[LINK.texto, "link"]]);
+});
+
+test("leitura sem conexão também cancela os envios da anterior", async () => {
+  render(<App />);
+  await entregar(WIFI);
+  mudarConexao(false);
+
+  await entregar(EAN);
+  expect(envios[0].sinal.aborted).toBe(true);
+  await envios[0].responder([LEITURA_WIFI]);
+
+  expect(lerCartoes()).toEqual([[EAN.texto, FALHA_LIDO_SEM_CONEXAO]]);
+});
+
+test("a queda durante o envio não cancela nada e mantém o que já foi interpretado", async () => {
+  render(<App />);
+  await entregar(LINK, WIFI, EAN);
+  await envios[0].responder([LEITURA_LINK]);
+
+  mudarConexao(false);
+  expect(envios.map(({ sinal }) => sinal.aborted)).toEqual([false, false, false]);
+  expect(lerCartoes()).toEqual([
+    [LINK.texto, "link"],
+    [WIFI.texto, "interpretando"],
+    [EAN.texto, "interpretando"],
+  ]);
+
+  const falha = new ErroApi("sem_conexao");
+  await envios[1].falhar(falha);
+  // A resposta que já estava a caminho ainda vale.
+  await envios[2].responder([LEITURA_EAN]);
+  const cartoes = [
+    [LINK.texto, "link"],
+    [WIFI.texto, `${AVISO_FALHA} ${falha.message}`],
+    [EAN.texto],
+  ];
+  expect(lerCartoes()).toEqual(cartoes);
+
+  mudarConexao(true);
+  expect(lerCartoes()).toEqual(cartoes);
+  expect(envios).toHaveLength(3);
+});
+
+test.each<[string, () => Promise<unknown>]>([
+  ["um código da câmera", () => entregar(EAN)],
+  ["o início de outra leitura da câmera", () => entregar()],
+  ["uma imagem", async () => {
+    await abrirAba("Imagem");
+    await iniciarImagem();
+  }],
+])("o aviso da conexão aparece nas duas abas e some com %s depois da volta", async (_nome, ler) => {
+  render(<App />);
+  const regiao = obterAvisoConexao();
+  expect(regiao).toHaveAttribute("aria-live", "polite");
+  expect(regiao).toBeEmptyDOMElement();
+
+  // Na segunda vez, o aviso precisa voltar depois de já ter sido dispensado.
+  for (let vez = 0; vez < 2; vez++) {
+    for (const [conectado, aviso] of [
+      [false, AVISO_QUEDA],
+      [true, AVISO_VOLTA],
+    ] as const) {
+      mudarConexao(conectado);
+      for (const aba of ["Imagem", "Câmera"] as const) {
+        await abrirAba(aba);
+        // Recriada, a região não seria anunciada pelos leitores de tela.
+        expect(obterAvisoConexao()).toBe(regiao);
+        expect(regiao.textContent).toBe(aviso);
+        expect(regiao).toBeVisible();
+      }
+    }
+
+    await ler();
+    expect(obterAvisoConexao()).toBe(regiao);
+    expect(regiao).toBeEmptyDOMElement();
+    await abrirAba("Câmera");
+  }
+});
+
+test("nova leitura com a conexão ainda caída mantém o aviso, sem o anunciar de novo", async () => {
+  render(<App />);
+  mudarConexao(false);
+  const aviso = screen.getByText(AVISO_QUEDA);
+
+  await entregar(LINK);
+  await entregar();
+  await entregar(EAN);
+  expect(screen.getByText(AVISO_QUEDA)).toBe(aviso);
+
+  mudarConexao(true);
+  expect(obterAvisoConexao().textContent).toBe(AVISO_VOLTA);
+});
+
+test.each([
+  ["direto", undefined],
+  ["em StrictMode", StrictMode],
+])("abrir já sem conexão mostra o aviso (%s)", (_nome, wrapper) => {
+  definirConexao(false);
+  render(<App />, { wrapper });
+
+  expect(obterAvisoConexao().textContent).toBe(AVISO_QUEDA);
+});
+
+test("a queda e a volta não mexem na contagem", async () => {
+  render(<App />);
+  await entregar(LINK, EAN);
+  const status = obterResultados().getByRole("status");
+  const mudancas: MutationRecord[] = [];
+  const observador = new MutationObserver((registros) => void mudancas.push(...registros));
+  observador.observe(status, { attributes: true, childList: true, characterData: true, subtree: true });
+
+  mudarConexao(false);
+  mudarConexao(true);
+
+  mudancas.push(...observador.takeRecords());
+  observador.disconnect();
+  expect(mudancas).toEqual([]);
+  expect(obterResultados().getByRole("status")).toBe(status);
+  expect(status.textContent).toBe("2 códigos lidos.");
+});
+
+test("sem internet, mas com `onLine` verdadeiro, tenta enviar e não mostra o aviso da queda", async () => {
+  definirConexao(true);
+  render(<App />);
+  const falha = new ErroApi("sem_conexao");
+
+  await entregar(LINK);
+  await envios[0].falhar(falha);
+  expect(lerCartoes()).toEqual([[LINK.texto, `${AVISO_FALHA} ${falha.message}`]]);
+
+  await abrirAba("Imagem");
+  const imagem = await iniciarImagem();
+  await imagem.falhar(falha);
+  expect(within(obterPainel("Imagem")).getByRole("alert").textContent).toBe(falha.message);
+  expect(obterAvisoConexao()).toBeEmptyDOMElement();
 });

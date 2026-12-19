@@ -14,6 +14,7 @@ import { App } from "../../frontend/src/App";
 import { TIPOS_IMAGEM_ACEITOS } from "../../frontend/src/config";
 import { reduzirImagem } from "../../frontend/src/imagem/reduzirImagem";
 import { TelaImagem } from "../../frontend/src/imagem/TelaImagem";
+import { definirConexao, mudarConexao } from "./simularConexao";
 
 vi.mock("../../frontend/src/imagem/reduzirImagem", () => ({ reduzirImagem: vi.fn() }));
 
@@ -186,6 +187,19 @@ async function falharEnvio(falha: unknown) {
 const falharReducao = async () => (await iniciarReducao()).responder("falha");
 const recusar = () => escolher(criarArquivo("image/gif"));
 
+/** Abre a janela com conexão e só escolhe o arquivo depois da queda. */
+async function escolherDepoisDaQueda(arquivo = criarArquivo(), mudar = mudarConexao) {
+  // No `window`, roda depois do `onClick` da tela e antes de o `userEvent` entregar o arquivo.
+  window.addEventListener("click", () => mudar(false), { once: true });
+  await escolher(arquivo);
+  await pintar();
+}
+
+async function falharSemConexao() {
+  await escolherDepoisDaQueda();
+  mudarConexao(true);
+}
+
 /** Tudo o que a tela mostra, para que cada estado também recuse o que sobrar de outro. */
 const resumirTela = () => ({
   status: [...document.querySelectorAll('.tela-imagem [role="status"]')].map((p) => p.textContent),
@@ -229,6 +243,12 @@ const RECUSADA = {
 const FALHA_REDUCAO = {
   ...RECUSADA,
   alertas: [expect.stringMatching(/^Não foi possível preparar a imagem/)],
+};
+const FALHA_SEM_CONEXAO = {
+  ...RECUSADA,
+  alertas: [
+    "A imagem não foi enviada porque a conexão caiu. Quando ela voltar, escolha a imagem de novo.",
+  ],
 };
 const criarFalhaEnvio = (mensagem: string) => ({ ...ENVIANDO, status: [""], alertas: [mensagem] });
 const FALHA_GENERICA = criarFalhaEnvio(
@@ -419,6 +439,7 @@ test.each([
 test.each<[string, () => Promise<unknown>]>([
   ["recusa", recusar],
   ["falha da redução", falharReducao],
+  ["queda da conexão", falharSemConexao],
   ["falha da API", () => falharEnvio(new ErroApi("muitas_tentativas"))],
   ["falha desconhecida", () => falharEnvio(new Error(DETALHE))],
 ])("a mesma %s repetida é alertada de novo e some com uma imagem válida", async (_nome, falhar) => {
@@ -676,4 +697,167 @@ test("no App, a aba recomeça ao voltar, sem deixar prévias", async () => {
     await abrirAba("Câmera");
     expect(urls.size).toBe(0);
   }
+});
+
+const MOTIVO_DESATIVADO = "O envio de imagem está desativado até a conexão voltar.";
+
+/** Indica, para cada clique recebido pelo seletor, se a janela de escolha abriria. */
+async function registrarAberturas(agir: () => Promise<unknown>) {
+  const aberturas: boolean[] = [];
+  const registrar = (evento: MouseEvent) => {
+    if (evento.target === obterSeletor()) aberturas.push(!evento.defaultPrevented);
+  };
+  window.addEventListener("click", registrar);
+  await agir();
+  window.removeEventListener("click", registrar);
+  return aberturas;
+}
+
+test.each<[string, () => Promise<unknown>]>([
+  ["clique no botão", () => usuario.click(obterSeletor().labels![0])],
+  ["Enter", () => usuario.keyboard("{Enter}")],
+  ["espaço", () => usuario.keyboard(" ")],
+])("sem conexão, %s não abre a janela, e volta a abrir depois", async (_nome, agir) => {
+  montar();
+  act(() => obterSeletor().focus());
+  expect(await registrarAberturas(agir)).toEqual([true]);
+
+  // O clique vale pela conexão do momento, mesmo antes de o evento chegar.
+  for (const mudar of [definirConexao, mudarConexao]) {
+    mudar(false);
+    expect(await registrarAberturas(agir)).toEqual([false]);
+    mudar(true);
+    expect(await registrarAberturas(agir)).toEqual([true]);
+  }
+  expect(aoLer).not.toHaveBeenCalled();
+});
+
+test.each<[string, () => Promise<unknown>]>([
+  ["inicial", async () => {}],
+  ["com leitura concluída", () => ler()],
+  ["sem código", () => ler([])],
+  ["com recusa", recusar],
+  ["com falha do envio", () => falharEnvio(new ErroApi("servidor"))],
+])("a queda e a volta mantêm a tela %s e o foco, e explicam o bloqueio", async (_nome, chegar) => {
+  montar();
+  await chegar();
+  const seletor = obterSeletor();
+  act(() => seletor.focus());
+  const tela = resumirTela();
+  const previa = screen.queryByRole("img");
+  const html = document.body.innerHTML;
+  const entregas = aoLer.mock.calls.length;
+  const conferir = () => {
+    expect(resumirTela()).toEqual(tela);
+    // Recriada, a prévia piscaria.
+    expect(screen.queryByRole("img")).toBe(previa);
+    expect(obterSeletor()).toBe(seletor);
+    expect(seletor).toHaveFocus();
+    // Com `disabled`, o navegador tiraria o foco, o que o jsdom não faz.
+    expect(seletor).toBeEnabled();
+    expect(aoLer).toHaveBeenCalledTimes(entregas);
+  };
+  expect(seletor).toHaveAttribute("aria-disabled", "false");
+  expect(seletor).not.toHaveAccessibleDescription();
+  expect(screen.queryByText(MOTIVO_DESATIVADO)).toBeNull();
+
+  mudarConexao(false);
+  conferir();
+  expect(seletor).toHaveAttribute("aria-disabled", "true");
+  expect(seletor).toHaveAccessibleDescription(MOTIVO_DESATIVADO);
+  expect(screen.getByText(MOTIVO_DESATIVADO)).toBeVisible();
+
+  mudarConexao(true);
+  conferir();
+  expect(document.body.innerHTML).toBe(html);
+});
+
+test("abrir a tela já sem conexão mostra o envio desativado", () => {
+  definirConexao(false);
+  montar();
+
+  expect(resumirTela()).toEqual(INICIAL);
+  expect(obterSeletor()).toHaveAttribute("aria-disabled", "true");
+  expect(obterSeletor()).toHaveAccessibleDescription(MOTIVO_DESATIVADO);
+});
+
+const QUEDAS = [
+  ["com o evento", mudarConexao],
+  ["antes de o evento chegar", definirConexao],
+] as const;
+
+test.each(QUEDAS)("queda com a janela de escolha aberta: nada é reduzido nem enviado (%s)", async (_nome, mudar) => {
+  montar();
+  const arquivo = criarArquivo();
+
+  await escolherDepoisDaQueda(arquivo, mudar);
+
+  expect(resumirTela()).toEqual(FALHA_SEM_CONEXAO);
+  expect(reduzir).not.toHaveBeenCalled();
+  expect(enviar).not.toHaveBeenCalled();
+  expect(aoLer.mock.calls).toEqual([[[]]]);
+
+  // A volta não envia sozinha; o mesmo arquivo pode ser escolhido de novo.
+  mudar(true);
+  await pintar();
+  expect(resumirTela()).toEqual(FALHA_SEM_CONEXAO);
+  expect(reduzir).not.toHaveBeenCalled();
+  const { reduzida } = await ler([EAN], arquivo);
+  esperarTela(CONCLUIDA, reduzida);
+});
+
+test.each(QUEDAS)("queda durante a redução: a imagem não é enviada, nem na volta (%s)", async (_nome, mudar) => {
+  montar();
+  const { responder } = await iniciarReducao();
+  mudar(false);
+  expect(resumirTela()).toEqual(PREPARANDO);
+
+  await responder("imagem");
+  expect(resumirTela()).toEqual(FALHA_SEM_CONEXAO);
+
+  mudar(true);
+  await pintar();
+  expect(resumirTela()).toEqual(FALHA_SEM_CONEXAO);
+  expect(enviar).not.toHaveBeenCalled();
+  expect(aoLer.mock.calls).toEqual([[[]]]);
+});
+
+test("conexão que cai e volta durante a redução não impede o envio", async () => {
+  montar();
+  enviar.mockReturnValueOnce(criarPromessa<Leitura[]>().promise);
+  const { reduzida, responder } = await iniciarReducao();
+  mudarConexao(false);
+  mudarConexao(true);
+
+  await responder("imagem");
+
+  esperarTela(ENVIANDO, reduzida);
+  expect(enviar).toHaveBeenCalledTimes(1);
+});
+
+test.each<[string, (envio: Envio) => Promise<void>, typeof INICIAL]>([
+  ["a resposta que chega ainda vale", (envio) => envio.responder([QR]), CONCLUIDA],
+  [
+    "a falha mostra a mensagem de sempre",
+    (envio) => envio.falhar(new ErroApi("sem_conexao")),
+    criarFalhaEnvio(new ErroApi("sem_conexao").message),
+  ],
+])("queda durante o envio não o cancela: %s", async (_nome, concluir, tela) => {
+  montar();
+  const envio = await iniciarEnvio();
+
+  mudarConexao(false);
+  esperarTela(ENVIANDO, envio.reduzida);
+  expect(envio.sinal.aborted).toBe(false);
+
+  await concluir(envio);
+  esperarTela(tela, envio.reduzida);
+});
+
+test("tipo não aceito sem conexão mantém a mensagem do tipo", async () => {
+  montar();
+
+  await escolherDepoisDaQueda(criarArquivo("image/gif"));
+
+  expect(resumirTela()).toEqual(RECUSADA);
 });

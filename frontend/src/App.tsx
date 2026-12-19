@@ -5,6 +5,7 @@ import type { CodigoLido } from "./camera/decodificador";
 import { TelaCamera } from "./camera/TelaCamera";
 import { TelaImagem } from "./imagem/TelaImagem";
 import { CartaoResultado, type Interpretacao } from "./resultado/CartaoResultado";
+import { estaConectado, useConexao } from "./useConexao";
 
 const ABAS = [
   { id: "camera", nome: "Câmera" },
@@ -16,6 +17,8 @@ type IdAba = (typeof ABAS)[number]["id"];
 type Resultado = { codigo: CodigoLido; interpretacao: Interpretacao };
 
 const MENSAGEM_FALHA_GENERICA = "Tente ler o código de novo.";
+const MENSAGEM_LIDO_SEM_CONEXAO =
+  "O código foi lido sem conexão. Leia de novo quando a conexão voltar.";
 
 function descreverQuantidade(quantidade: number) {
   if (quantidade === 0) return "Nenhum código lido ainda.";
@@ -42,6 +45,11 @@ export function App() {
     resultados: [] as Resultado[],
   });
 
+  const conectado = useConexao();
+  // Guarda a queda para avisar da volta, até a próxima leitura.
+  const [conexaoCaiu, setConexaoCaiu] = useState(false);
+  if (!conectado && !conexaoCaiu) setConexaoCaiu(true);
+
   const refEnvios = useRef<AbortController | null>(null);
 
   useEffect(() => () => refEnvios.current?.abort(), []);
@@ -53,14 +61,20 @@ export function App() {
     refEnvios.current = envios;
 
     setLeituraAtual((anterior) => ({ leitura: anterior.leitura + 1, resultados: novos }));
+    setConexaoCaiu(false);
     return envios.signal;
   }
 
   /** Uma lista vazia indica que uma nova leitura começou. */
   function receberCodigos(codigos: CodigoLido[]) {
-    const sinal = iniciarLeitura(
-      codigos.map((codigo) => ({ codigo, interpretacao: { estado: "interpretando" } })),
-    );
+    const podeEnviar = estaConectado();
+    const interpretacao: Interpretacao = podeEnviar
+      ? { estado: "interpretando" }
+      : { estado: "falha", mensagem: MENSAGEM_LIDO_SEM_CONEXAO };
+    const sinal = iniciarLeitura(codigos.map((codigo) => ({ codigo, interpretacao })));
+    // Não é enviado depois, quando a conexão volta: nada sai do aparelho sem ação da pessoa.
+    if (!podeEnviar) return;
+
     codigos.forEach((codigo, indice) => void atualizarCartao(codigo, indice, sinal));
   }
 
@@ -122,7 +136,19 @@ export function App() {
 
   return (
     <main className="pagina">
-      <h1>Leitor QrCode</h1>
+      <header>
+        <h1>Leitor QrCode</h1>
+        {/* Sempre na tela, mesmo vazia, para que os leitores de tela anunciem as mudanças. */}
+        <div aria-live="polite">
+          {conexaoCaiu && (
+            <p className="aviso-conexao">
+              {conectado
+                ? "A conexão voltou."
+                : "Sem conexão com a internet. A câmera continua lendo, mas mostra só o texto dos códigos."}
+            </p>
+          )}
+        </div>
+      </header>
 
       <div className="abas" role="tablist" aria-label="Forma de leitura">
         {ABAS.map(({ id, nome }, indice) => (

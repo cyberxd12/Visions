@@ -79,6 +79,15 @@ h3 {
   padding: var(--espaco-g) var(--espaco-m);
 }
 
+.aviso-conexao {
+  margin-top: var(--espaco-m);
+  padding: var(--espaco-p) var(--espaco-m);
+  border: 1px solid var(--cor-borda);
+  border-radius: var(--raio);
+  background: var(--cor-superficie);
+  font-weight: 600;
+}
+
 .abas,
 .acoes {
   display: flex;
@@ -207,6 +216,25 @@ a.botao {
 .seletor-arquivo input,
 .seletor-arquivo input::file-selector-button {
   cursor: pointer;
+}
+
+/* Sem opacidade, para o texto continuar legível; a borda tracejada não depende de cor. */
+.seletor-arquivo:has([aria-disabled="true"]) {
+  border: 2px dashed var(--cor-borda);
+  background: var(--cor-fundo);
+  color: var(--cor-texto-suave);
+}
+
+.seletor-arquivo input[aria-disabled="true"],
+.seletor-arquivo input[aria-disabled="true"]::file-selector-button {
+  cursor: not-allowed;
+}
+
+@media (forced-colors: active) {
+  .seletor-arquivo:has([aria-disabled="true"]) {
+    border-color: GrayText;
+    color: GrayText;
+  }
 }
 
 .seletor-arquivo:has(:focus-visible) {
