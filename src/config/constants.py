@@ -46,6 +46,9 @@ LIMITE_PIXELS_IMAGEM = 64_000_000
 # Capacidade numérica máxima de um QR Code, o formato aceito que comporta mais texto.
 LIMITE_CARACTERES_TEXTO = 7_089
 
+# Códigos por envio da câmera: sobra para uma folha ou embalagem e limita o trabalho por requisição.
+LIMITE_CODIGOS_ENVIO = 50
+
 # Únicos tamanhos de ITF aceitos, em dígitos: caixas de produtos (ITF-14) e boletos. O de caixa
 # exige também o dígito verificador, porque um boleto inclinado pode ser lido em pedaços de 14.
 TAMANHO_ITF_CAIXA = 14
