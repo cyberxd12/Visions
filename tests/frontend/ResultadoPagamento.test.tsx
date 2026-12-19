@@ -118,7 +118,7 @@ test.each([
 
 test("Pix sem valor informa a ausência", () => conferirPix(null, SEM_VALOR));
 
-test.each(["", "abc", "-1", "1E+5", "1,50", "1.", ".5", "1.234", "1.2.3", " 10 ", "10\n", "NaN"])(
+test.each(["", "abc", "-1", "1E+5", "1,50", "1.", ".5", "1.234", "1.2.3", " 10 ", "10\n", "NaN", HTML])(
   "Pix com valor inesperado %j mostra o texto como veio",
   (valor) => conferirPix(valor, valor),
 );
@@ -213,6 +213,14 @@ test("boleto sem linha mostra o código e explica a ausência, sem botão", () =
   expect(obterExplicacoes()).toHaveLength(1);
   expect(obterExplicacoes()[0]).toBeVisible();
   expect(container.querySelector("a, button, [aria-live]")).toBeNull();
+});
+
+test("HTML e espaços no código e na linha são mostrados como texto exato", () => {
+  const dados = { codigo: `  ${HTML}  1 `, linha_digitavel: `  ${HTML}  2 ` };
+  const { container } = render(<ResultadoBoleto dados={dados} numero={1} />);
+
+  expect(lerCampos()).toEqual(camposBoleto(dados));
+  expect(container.querySelector("img, a, [href], [src]")).toBeNull();
 });
 
 test("outros dados de boleto substituem valores, explicação e botão", async () => {

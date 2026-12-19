@@ -9,12 +9,29 @@ const AVISO_HTTP = "Conexão sem criptografia: não informe senhas nem dados pes
 
 const buscar = vi.fn<typeof fetch>();
 
+/** O jsdom não relata o clique em link de nova aba; nenhum teste daqui clica em um. */
+let cliquesEmLinks: EventTarget[];
+const registrarClique = ({ target }: Event) => {
+  if (target instanceof Element && target.closest("a")) cliquesEmLinks.push(target);
+};
+
+/** Criado pelo Vitest; relata as tentativas de navegação, que não chegam ao `console` simulado. */
+declare const jsdom: {
+  virtualConsole: Record<"on" | "off", (evento: "jsdomError", ouvinte: (erro: Error) => void) => void>;
+};
+const aoErroJsdom = vi.fn<(erro: Error) => void>();
+
 beforeEach(() => {
   // Sem `globals` no Vitest, a Testing Library não ativa os avisos de `act`.
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("fetch", buscar.mockReset());
   vi.spyOn(console, "error");
   vi.spyOn(window, "open").mockReturnValue(null);
+  jsdom.virtualConsole.on("jsdomError", aoErroJsdom.mockReset());
+  // Uma imagem fora do documento também carregaria o endereço.
+  vi.spyOn(HTMLImageElement.prototype, "src", "set");
+  cliquesEmLinks = [];
+  document.addEventListener("click", registrarClique, true);
 });
 
 // Vale para todos os testes: nada é aberto, buscado ou carregado só por mostrar o resultado.
@@ -24,11 +41,16 @@ afterEach(() => {
   cleanup();
   const erros = vi.mocked(console.error).mock.calls;
   const aberturas = vi.mocked(window.open).mock.calls;
+  jsdom.virtualConsole.off("jsdomError", aoErroJsdom);
+  const imagens = vi.spyOn(HTMLImageElement.prototype, "src", "set").mock.calls;
+  document.removeEventListener("click", registrarClique, true);
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
-  // O jsdom também relata aqui as tentativas de navegação.
   expect(erros).toEqual([]);
+  expect(aoErroJsdom).not.toHaveBeenCalled();
   expect(aberturas).toEqual([]);
+  expect(imagens).toEqual([]);
+  expect(cliquesEmLinks).toEqual([]);
   expect(buscar).not.toHaveBeenCalled();
   expect(carregamentos).toBe(0);
 });

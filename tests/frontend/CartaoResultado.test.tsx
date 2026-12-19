@@ -44,12 +44,19 @@ const buscar = vi.fn<typeof fetch>();
 const trocarClipboard = (value: unknown) =>
   Object.defineProperty(navigator, "clipboard", { configurable: true, value });
 
+/** Criado pelo Vitest; relata as tentativas de navegação, que não chegam ao `console` simulado. */
+declare const jsdom: {
+  virtualConsole: Record<"on" | "off", (evento: "jsdomError", ouvinte: (erro: Error) => void) => void>;
+};
+const aoErroJsdom = vi.fn<(erro: Error) => void>();
+
 beforeEach(() => {
   // Sem `globals` no Vitest, a Testing Library não ativa os avisos de `act`.
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("fetch", buscar.mockReset());
   vi.spyOn(console, "error");
   vi.spyOn(window, "open").mockReturnValue(null);
+  jsdom.virtualConsole.on("jsdomError", aoErroJsdom.mockReset());
   writeText.mockReset().mockResolvedValue();
   trocarClipboard({ writeText });
 });
@@ -58,11 +65,12 @@ afterEach(() => {
   cleanup();
   const erros = vi.mocked(console.error).mock.calls;
   const aberturas = vi.mocked(window.open).mock.calls;
+  jsdom.virtualConsole.off("jsdomError", aoErroJsdom);
   Reflect.deleteProperty(navigator, "clipboard");
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
-  // O jsdom também relata aqui as tentativas de navegação.
   expect(erros).toEqual([]);
+  expect(aoErroJsdom).not.toHaveBeenCalled();
   expect(buscar).not.toHaveBeenCalled();
   expect(aberturas).toEqual([]);
 });

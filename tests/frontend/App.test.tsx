@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { StrictMode } from "react";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, onTestFinished, test, vi } from "vitest";
 
 import { enviarImagem, enviarTexto, ErroApi, type Leitura } from "../../frontend/src/api/cliente";
 import { App } from "../../frontend/src/App";
@@ -320,6 +320,7 @@ test.each<[string, (envio: Envio) => Promise<void>, string]>([
   await concluir(envios[0]);
 
   expect(lerCartoes()).toEqual([[EAN.texto, aviso]]);
+  expect(obterResultados().getByRole("heading", { level: 3 }).textContent).toBe("Código 1: EAN-13");
   expect(document.documentElement.outerHTML).not.toMatch(
     new RegExp(`${DETALHE}|TypeError|ErroApi|tempo_esgotado`),
   );
@@ -769,4 +770,77 @@ test("sem internet, mas com `onLine` verdadeiro, tenta enviar e não mostra o av
   await imagem.falhar(falha);
   expect(within(obterPainel("Imagem")).getByRole("alert").textContent).toBe(falha.message);
   expect(obterAvisoConexao()).toBeEmptyDOMElement();
+});
+
+/** Criado pelo Vitest; relata as tentativas de navegação, que não chegam ao `console` simulado. */
+declare const jsdom: {
+  virtualConsole: Record<"on" | "off", (evento: "jsdomError", ouvinte: (erro: Error) => void) => void>;
+};
+
+test.each<[string, () => Promise<unknown>]>([
+  ["da câmera", async () => {
+    await entregar(LINK);
+    await envios[0].responder([LEITURA_LINK]);
+  }],
+  ["da imagem", async () => {
+    await abrirAba("Imagem");
+    await (await iniciarImagem()).responder([LEITURA_LINK]);
+  }],
+])("o link %s não abre nem carrega nada sozinho quando a interpretação chega", async (_nome, ler) => {
+  const abrir = vi.spyOn(window, "open").mockReturnValue(null);
+  const definirSrc = vi.spyOn(HTMLImageElement.prototype, "src", "set");
+  const aoErroJsdom = vi.fn<(erro: Error) => void>();
+  jsdom.virtualConsole.on("jsdomError", aoErroJsdom);
+  onTestFinished(() => jsdom.virtualConsole.off("jsdomError", aoErroJsdom));
+  // O jsdom não relata o clique em link de nova aba.
+  const cliques: EventTarget[] = [];
+  const registrar = ({ target }: Event) => {
+    if (target instanceof Element && target.closest("a")) cliques.push(target);
+  };
+  document.addEventListener("click", registrar, true);
+  onTestFinished(() => document.removeEventListener("click", registrar, true));
+  render(<App />);
+
+  await ler();
+  // Dá tempo a uma ação adiada com `setTimeout`.
+  await act(() => new Promise<void>((resolver) => setTimeout(resolver, 20)));
+
+  expect(lerCartoes()).toEqual([[LINK.texto, "link"]]);
+  expect(abrir).not.toHaveBeenCalled();
+  expect(aoErroJsdom).not.toHaveBeenCalled();
+  expect(cliques).toEqual([]);
+  // A prévia da imagem escolhida é o único `src` esperado.
+  expect(definirSrc.mock.calls.flat().filter((src) => src !== "blob:simulada")).toEqual([]);
+  // Procura no documento todo porque o React leva `link` para o `head`.
+  expect(document.querySelector("link, iframe, script")).toBeNull();
+});
+
+test("câmera negada: do aviso ao envio da imagem e ao cartão interpretado", async () => {
+  const getUserMedia = vi.fn(async () => {
+    throw new DOMException(DETALHE, "NotAllowedError");
+  });
+  Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: { getUserMedia } });
+  onTestFinished(() => void Reflect.deleteProperty(navigator, "mediaDevices"));
+  const usuario = userEvent.setup();
+  render(<App />);
+
+  await usuario.click(screen.getByRole("button", { name: "Iniciar câmera" }));
+  expect((await screen.findByRole("alert")).textContent).toMatch(/câmera não foi permitido/);
+  await usuario.click(screen.getByRole("button", { name: "Enviar uma imagem" }));
+
+  esperarAbaAtiva("Imagem");
+  expect(obterAba("Imagem")).toHaveFocus();
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  // Da aba, o teclado segue direto para a escolha do arquivo.
+  await usuario.tab();
+  expect(obterSeletor()).toHaveFocus();
+
+  const imagem = await iniciarImagem();
+  await imagem.responder([LEITURA_LINK]);
+
+  expect(lerCartoes()).toEqual([[LINK.texto, "link"]]);
+  expect(lerContagem()).toBe("1 código lido.");
+  expect(within(obterPainel("Imagem")).getByRole("status").textContent).toMatch(/^Leitura concluída/);
+  expect(getUserMedia).toHaveBeenCalledTimes(1);
+  expect(envios).toEqual([]);
 });
