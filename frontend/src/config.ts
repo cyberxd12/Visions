@@ -1,7 +1,6 @@
 /** Configuração central do frontend. Não coloque segredos aqui: tudo vai para o navegador. */
 
 // Endereços relativos: o frontend e a API ficam no mesmo domínio.
-export const ROTA_LEITURA_TEXTO = "/api/leituras/texto";
 export const ROTA_LEITURA_TEXTOS = "/api/leituras/textos";
 export const ROTA_LEITURA_IMAGEM = "/api/leituras/imagem";
 

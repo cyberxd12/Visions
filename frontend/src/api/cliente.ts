@@ -2,7 +2,6 @@ import type { CodigoLido } from "../camera/decodificador";
 import {
   FORMATOS_CODIGO,
   ROTA_LEITURA_IMAGEM,
-  ROTA_LEITURA_TEXTO,
   ROTA_LEITURA_TEXTOS,
   TEMPO_LIMITE_IMAGEM_MS,
   TEMPO_LIMITE_TEXTO_MS,
@@ -86,24 +85,6 @@ export class ErroApi extends Error {
 }
 
 /**
- * Interpreta um código lido pela câmera.
- *
- * Rejeita com `ErroApi` ou, se `sinal` for abortado, com o motivo do próprio sinal.
- */
-export function enviarTexto(
-  { texto, formato }: CodigoLido,
-  sinal?: AbortSignal,
-): Promise<Leitura[]> {
-  return enviar(
-    ROTA_LEITURA_TEXTO,
-    JSON.stringify({ texto, formato }),
-    "application/json",
-    TEMPO_LIMITE_TEXTO_MS,
-    sinal,
-  );
-}
-
-/**
  * Interpreta, em um só envio, os códigos lidos pela câmera; devolve uma leitura por código, na
  * mesma ordem. A API recusa lista vazia e o envio inteiro se um dos códigos for inválido.
  *
@@ -129,7 +110,7 @@ export async function enviarTextos(
 /**
  * Lê os códigos de uma imagem; sem nenhum código, devolve lista vazia.
  *
- * Espera uma imagem já validada e reduzida. Rejeita como `enviarTexto`.
+ * Espera uma imagem já validada e reduzida. Rejeita como `enviarTextos`.
  */
 export function enviarImagem(imagem: Blob, sinal?: AbortSignal): Promise<Leitura[]> {
   return enviar(ROTA_LEITURA_IMAGEM, imagem, imagem.type, TEMPO_LIMITE_IMAGEM_MS, sinal);
