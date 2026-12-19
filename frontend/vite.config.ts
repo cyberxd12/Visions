@@ -6,7 +6,7 @@ import { defineConfig } from "vitest/config";
 const ENDERECO_API_LOCAL = "http://127.0.0.1:8000";
 
 // Igual a `--cor-fundo` do tema claro, em src/estilos.css, e ao `theme-color` do index.html.
-const COR_FUNDO_CLARO = "#f4f6f8";
+const COR_FUNDO_CLARO = "#f5f7fa";
 
 export default defineConfig({
   plugins: [
@@ -20,8 +20,8 @@ export default defineConfig({
         id: "/",
         start_url: "/",
         scope: "/",
-        name: "Leitor QrCode",
-        short_name: "Leitor QR",
+        name: "Visions",
+        short_name: "Visions",
         description: "Leia QR Codes e códigos de barras pela câmera ou por imagem.",
         lang: "pt-BR",
         display: "standalone",

@@ -120,10 +120,11 @@ function esperarAbaAtiva(ativa: NomeAba) {
   expect(obterPainel(inativa)).toBeEmptyDOMElement();
 }
 
-test("exibe o nome do aplicativo", () => {
+test("exibe o nome e o subtítulo do aplicativo", () => {
   render(<App />);
 
-  expect(screen.getByRole("heading", { name: "Leitor QrCode" })).toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: "Visions" })).toBeInTheDocument();
+  expect(screen.getByText("Leitor de código de barras e QR Code")).toBeInTheDocument();
 });
 
 test("começa com a aba Câmera selecionada", () => {

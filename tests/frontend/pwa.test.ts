@@ -105,8 +105,8 @@ describe("manifest e página", () => {
   test("o manifest identifica o app e o abre em janela própria", () => {
     expect(manifesto).toMatchObject({
       id: "/",
-      name: "Leitor QrCode",
-      short_name: "Leitor QR",
+      name: "Visions",
+      short_name: "Visions",
       lang: "pt-BR",
       display: "standalone",
       start_url: "/",

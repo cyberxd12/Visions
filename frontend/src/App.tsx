@@ -37,6 +37,31 @@ async function interpretar(codigo: CodigoLido, sinal: AbortSignal): Promise<Inte
   return { estado: "falha", mensagem: MENSAGEM_FALHA_GENERICA };
 }
 
+/** Ícone geométrico do Visions em SVG embutido, sem `<img>` nem pedidos externos. */
+function IconeVisions() {
+  return (
+    <svg
+      className="icone-marca"
+      viewBox="0 0 512 512"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <rect className="icone-fundo" x="32" y="32" width="448" height="448" rx="98" fill="#1d4ed8" />
+      <g className="icone-mira" fill="none" stroke="#ffffff" strokeWidth="22" strokeLinecap="round">
+        <path d="M130 198V147a17 17 0 0 1 17-17h51M314 130h51a17 17 0 0 1 17 17v51M382 314v51a17 17 0 0 1-17 17h-51M198 382h-51a17 17 0 0 1-17-17v-51" />
+      </g>
+      <g className="icone-qr">
+        <g fill="none" stroke="#ffffff" strokeWidth="16">
+          <rect x="185.5" y="185.5" width="48.5" height="48.5" rx="2" />
+          <rect x="278" y="185.5" width="48.5" height="48.5" rx="2" />
+          <rect x="185.5" y="278" width="48.5" height="48.5" rx="2" />
+        </g>
+        <rect x="277.5" y="277.5" width="49.5" height="49.5" rx="9" fill="#ffffff" />
+      </g>
+    </svg>
+  );
+}
+
 export function App() {
   const [abaSelecionada, setAbaSelecionada] = useState<IdAba>("camera");
   // Fica aqui, e não na tela da câmera, para sobreviver à troca de aba.
@@ -136,8 +161,14 @@ export function App() {
 
   return (
     <main className="pagina">
-      <header>
-        <h1>Leitor QrCode</h1>
+      <header className="cabecalho">
+        <div className="marca">
+          <IconeVisions />
+          <div className="marca-texto">
+            <h1>Visions</h1>
+            <p className="subtitulo">Leitor de código de barras e QR Code</p>
+          </div>
+        </div>
         {/* Sempre na tela, mesmo vazia, para que os leitores de tela anunciem as mudanças. */}
         <div aria-live="polite">
           {conexaoCaiu && (
