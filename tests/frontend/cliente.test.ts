@@ -2,15 +2,16 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import {
   enviarImagem,
-  enviarTexto,
+  enviarTextos,
   ErroApi,
   type Leitura,
   type MotivoErroApi,
 } from "../../frontend/src/api/cliente";
+import type { CodigoLido } from "../../frontend/src/camera/decodificador";
 import {
   FORMATOS_CODIGO,
   ROTA_LEITURA_IMAGEM,
-  ROTA_LEITURA_TEXTO,
+  ROTA_LEITURA_TEXTOS,
   TEMPO_LIMITE_IMAGEM_MS,
   TEMPO_LIMITE_TEXTO_MS,
 } from "../../frontend/src/config";
@@ -20,11 +21,65 @@ const SEGREDO = "segredo-ficticio";
 const CODIGO = { texto: `Olá, "São João"! 🎉\r\n\\${SEGREDO}`, formato: "qr_code" } as const;
 const IMAGEM = new Blob([SEGREDO], { type: "image/webp" });
 
+// Saída da API real para dados fictícios, obtida com o `TestClient`.
+const LEITURAS: Leitura[] = [
+  { texto: 'Olá, São João! 🎉\n"aspas"', formato: "qr_code", tipo: "texto", dados: null },
+  {
+    texto: "https://exemplo.test/pagina?a=1",
+    formato: "qr_code",
+    tipo: "link",
+    dados: {
+      endereco: "https://exemplo.test/pagina?a=1",
+      dominio: "exemplo.test",
+      dominio_punycode: null,
+    },
+  },
+  {
+    texto: "WIFI:T:WPA;S:Rede Fictícia;P:senha-ficticia;;",
+    formato: "qr_code",
+    tipo: "wifi",
+    dados: { rede: "Rede Fictícia", seguranca: "WPA", senha: "senha-ficticia" },
+  },
+  {
+    texto:
+      "BEGIN:VCARD\r\nVERSION:3.0\r\nFN:José Fictício\r\nTEL:+5500000000000\r\n" +
+      "EMAIL:jose@exemplo.test\r\nEND:VCARD",
+    formato: "qr_code",
+    tipo: "contato",
+    dados: {
+      nome: "José Fictício",
+      telefones: ["+5500000000000"],
+      emails: ["jose@exemplo.test"],
+    },
+  },
+  {
+    texto: "00020126180014br.gov.bcb.pix530398654071234.565903Ana6004Vila6304DC38",
+    formato: "qr_code",
+    tipo: "pix",
+    dados: { recebedor: "Ana", cidade: "Vila", valor: "1234.56" },
+  },
+  {
+    texto: "00193373700000001000500940144816060680935031",
+    formato: "itf",
+    tipo: "boleto",
+    dados: {
+      codigo: "00193373700000001000500940144816060680935031",
+      linha_digitavel: "00190500954014481606906809350314337370000000100",
+    },
+  },
+];
+
+// Um por leitura, porque o cliente recusa quantidades diferentes.
+const CODIGOS = LEITURAS.map((_, indice) => ({
+  ...CODIGO,
+  texto: `${CODIGO.texto} ${indice}`,
+}));
+
 const ENVIOS = [
   {
-    nome: "texto",
-    enviar: (sinal?: AbortSignal) => enviarTexto(CODIGO, sinal),
-    rota: ROTA_LEITURA_TEXTO,
+    nome: "textos",
+    enviar: (sinal?: AbortSignal) => enviarTextos(CODIGOS, sinal),
+    rota: ROTA_LEITURA_TEXTOS,
     tipo: "application/json",
     limite: TEMPO_LIMITE_TEXTO_MS,
   },
@@ -120,7 +175,7 @@ async function conferirErro(promessa: Promise<unknown>, motivo: MotivoErroApi) {
 
 describe("envio", () => {
   test.each(ENVIOS)("$nome segue para a rota da API", async ({ enviar, rota, tipo }) => {
-    responderJson({ leituras: [] });
+    responderJson({ leituras: LEITURAS });
     await enviar();
 
     expect(fetchFalso).toHaveBeenCalledOnce();
@@ -132,13 +187,19 @@ describe("envio", () => {
     expect(listarConteudo({ ...opcoes, body: null, signal: null })).not.toContain(SEGREDO);
   });
 
-  test("texto leva só o texto e o formato, sem alteração", async () => {
-    responderJson({ leituras: [] });
-    const comExtras = { ...CODIGO, posicao: 1, tipo: "link" };
-    await enviarTexto(comExtras);
+  test("vários códigos vão em uma só requisição, na ordem, só com texto e formato", async () => {
+    const codigos: CodigoLido[] = [
+      CODIGO,
+      { texto: "7891234567895", formato: "ean_13" },
+      { texto: " 00193373700000001000500940144816060680935031 ", formato: "itf" },
+    ];
+    responderJson({ leituras: LEITURAS.slice(0, codigos.length) });
+    const cantos = Array(4).fill({ x: 1, y: 2 });
+    await enviarTextos(codigos.map((codigo) => ({ ...codigo, cantos, tipo: "link" })));
 
+    expect(fetchFalso).toHaveBeenCalledOnce();
     const { body } = fetchFalso.mock.lastCall![1]!;
-    expect(JSON.parse(body as string)).toStrictEqual(CODIGO);
+    expect(JSON.parse(body as string)).toStrictEqual({ codigos });
   });
 
   test("imagem é o próprio corpo, sem formulário", async () => {
@@ -149,59 +210,10 @@ describe("envio", () => {
   });
 });
 
-// Saída da API real para dados fictícios, obtida com o `TestClient`.
-const LEITURAS: Leitura[] = [
-  { texto: 'Olá, São João! 🎉\n"aspas"', formato: "qr_code", tipo: "texto", dados: null },
-  {
-    texto: "https://exemplo.test/pagina?a=1",
-    formato: "qr_code",
-    tipo: "link",
-    dados: {
-      endereco: "https://exemplo.test/pagina?a=1",
-      dominio: "exemplo.test",
-      dominio_punycode: null,
-    },
-  },
-  {
-    texto: "WIFI:T:WPA;S:Rede Fictícia;P:senha-ficticia;;",
-    formato: "qr_code",
-    tipo: "wifi",
-    dados: { rede: "Rede Fictícia", seguranca: "WPA", senha: "senha-ficticia" },
-  },
-  {
-    texto:
-      "BEGIN:VCARD\r\nVERSION:3.0\r\nFN:José Fictício\r\nTEL:+5500000000000\r\n" +
-      "EMAIL:jose@exemplo.test\r\nEND:VCARD",
-    formato: "qr_code",
-    tipo: "contato",
-    dados: {
-      nome: "José Fictício",
-      telefones: ["+5500000000000"],
-      emails: ["jose@exemplo.test"],
-    },
-  },
-  {
-    texto: "00020126180014br.gov.bcb.pix530398654071234.565903Ana6004Vila6304DC38",
-    formato: "qr_code",
-    tipo: "pix",
-    dados: { recebedor: "Ana", cidade: "Vila", valor: "1234.56" },
-  },
-  {
-    texto: "00193373700000001000500940144816060680935031",
-    formato: "itf",
-    tipo: "boleto",
-    dados: {
-      codigo: "00193373700000001000500940144816060680935031",
-      linha_digitavel: "00190500954014481606906809350314337370000000100",
-    },
-  },
-];
-
 describe("sucesso", () => {
   test.each([
     ...LEITURAS.map((leitura) => ({ caso: leitura.tipo, leituras: [leitura] })),
     { caso: "várias leituras", leituras: LEITURAS },
-    { caso: "nenhuma leitura", leituras: [] },
     {
       caso: "todos os formatos",
       leituras: FORMATOS_CODIGO.map((formato) => ({ ...LEITURAS[0], formato })),
@@ -210,7 +222,13 @@ describe("sucesso", () => {
     responderJson({ leituras });
 
     await expect(enviarImagem(IMAGEM)).resolves.toStrictEqual(leituras);
-    await expect(enviarTexto(CODIGO)).resolves.toStrictEqual(leituras);
+    await expect(enviarTextos(leituras)).resolves.toStrictEqual(leituras);
+  });
+
+  test("imagem sem nenhum código devolve lista vazia", async () => {
+    responderJson({ leituras: [] });
+
+    await expect(enviarImagem(IMAGEM)).resolves.toStrictEqual([]);
   });
 });
 
@@ -304,7 +322,7 @@ describe("erros da API", () => {
   test("redirecionamento não seguido é falha do servidor", async () => {
     responderRedirecionamento();
 
-    await conferirErro(enviarTexto(CODIGO), "servidor");
+    await conferirErro(enviarTextos([CODIGO]), "servidor");
   });
 
   test("cada motivo tem a própria mensagem", async () => {
@@ -314,11 +332,11 @@ describe("erros da API", () => {
     }
 
     fetchFalso.mockRejectedValue(new TypeError("Failed to fetch"));
-    mensagens.set("sem_conexao", await conferirErro(enviarTexto(CODIGO), "sem_conexao"));
+    mensagens.set("sem_conexao", await conferirErro(enviarTextos([CODIGO]), "sem_conexao"));
 
     fetchFalso.mockReset();
     nuncaResponder();
-    const esgotada = conferirErro(enviarTexto(CODIGO), "tempo_esgotado");
+    const esgotada = conferirErro(enviarTextos([CODIGO]), "tempo_esgotado");
     await vi.advanceTimersByTimeAsync(TEMPO_LIMITE_TEXTO_MS);
     mensagens.set("tempo_esgotado", await esgotada);
 
@@ -333,7 +351,7 @@ describe("200 inválido", () => {
   const { dados: _dados, ...SEM_DADOS } = TEXTO;
   const comItem = (item: unknown) => JSON.stringify({ leituras: [item] });
 
-  test.each([
+  test.each<[string, string, number?]>([
     ["HTML", `<!doctype html><p>${SEGREDO}</p>`],
     ["vazio", ""],
     ["JSON cortado", comItem(TEXTO).slice(0, -2)],
@@ -359,11 +377,28 @@ describe("200 inválido", () => {
     ["link com dados nulos", comItem({ ...LINK, dados: null })],
     ["link com dados em lista", comItem({ ...LINK, dados: [] })],
     ["link com dados em texto", comItem({ ...LINK, dados: SEGREDO })],
-    ["só o último item inválido", JSON.stringify({ leituras: [TEXTO, LINK, {}] })],
-  ])("%s é falha do servidor", async (_caso, corpo) => {
+    ["só o último item inválido", JSON.stringify({ leituras: [TEXTO, LINK, {}] }), 3],
+  ])("%s é falha do servidor", async (_caso, corpo, quantidade = 1) => {
     responder(corpo);
+    await conferirErro(enviarImagem(IMAGEM), "servidor");
 
-    await conferirErro(enviarTexto(CODIGO), "servidor");
+    // Com a quantidade certa de códigos, só o conteúdo inválido explica a recusa.
+    fetchFalso.mockClear();
+    await conferirErro(enviarTextos(CODIGOS.slice(0, quantidade)), "servidor");
+  });
+
+  test.each([
+    ["nenhuma", 2, 0],
+    ["uma a menos", 2, 1],
+    ["uma a mais", 2, 3],
+    ["várias para um só código", 1, 2],
+  ])("leituras válidas em quantidade diferente da enviada: %s", async (_caso, enviados, recebidas) => {
+    const leituras = Array(recebidas).fill(TEXTO);
+    responderJson({ leituras });
+
+    await conferirErro(enviarTextos(CODIGOS.slice(0, enviados)), "servidor");
+    // Na imagem, a quantidade não é conhecida antes da resposta.
+    await expect(enviarImagem(IMAGEM)).resolves.toStrictEqual(leituras);
   });
 });
 
