@@ -62,7 +62,7 @@ export function CartaoResultado({ codigo: { texto, formato }, numero, interpreta
       ? renderizarInterpretado(interpretacao.leitura, numero)
       : null;
 
-  // Sempre o texto lido pela câmera, que é o que o usuário viu ser lido.
+  // Sempre o texto lido, da câmera ou da imagem, e não a interpretação dele.
   const conteudoOriginal = (
     <>
       {/* Recebe foco para que um texto longo possa ser rolado pelo teclado. */}
@@ -75,13 +75,6 @@ export function CartaoResultado({ codigo: { texto, formato }, numero, interpreta
         <bdi>{partes}</bdi>
       </div>
       {temOcultos && <ExplicacaoOcultos />}
-
-      <BotaoCopiar
-        texto={texto}
-        rotulo="Copiar"
-        nomeAcessivel={`Copiar código ${numero}`}
-        avisoSucesso="Conteúdo copiado."
-      />
     </>
   );
 
@@ -91,18 +84,33 @@ export function CartaoResultado({ codigo: { texto, formato }, numero, interpreta
         Código {numero}: {NOMES_FORMATOS[formato]}
       </h3>
 
+      {interpretado}
       {interpretado ? (
-        <>
-          {interpretado}
-          {/* Recolhido para não repetir na tela o endereço ou os campos já mostrados acima. */}
-          <details className="conteudo-original">
-            <summary>Conteúdo original</summary>
-            <div className="detalhes-resultado">{conteudoOriginal}</div>
-          </details>
-        </>
+        // Recolhido para não repetir na tela o endereço ou os campos já mostrados acima.
+        <details className="conteudo-original">
+          <summary>Conteúdo original</summary>
+          <div className="detalhes-resultado">{conteudoOriginal}</div>
+        </details>
       ) : (
         conteudoOriginal
       )}
+
+      {/* Sempre nesta posição: recriado quando a interpretação chega, perderia o foco e o aviso. */}
+      <BotaoCopiar
+        texto={texto}
+        rotulo={interpretado ? "Copiar conteúdo original" : "Copiar"}
+        nomeAcessivel={
+          interpretado
+            ? `Copiar conteúdo original do código ${numero}`
+            : `Copiar código ${numero}`
+        }
+        avisoSucesso="Conteúdo copiado."
+        avisoFalha={
+          interpretado
+            ? "Não foi possível copiar. Abra “Conteúdo original”, selecione o texto e copie."
+            : undefined
+        }
+      />
 
       {/* Fora do `role="status"`: só a contagem de códigos é anunciada. */}
       {interpretacao?.estado === "interpretando" && <p>Interpretando o conteúdo…</p>}

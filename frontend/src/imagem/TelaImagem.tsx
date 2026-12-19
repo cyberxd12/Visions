@@ -1,13 +1,16 @@
 import { useEffect, useRef, useState, type ChangeEvent } from "react";
 
+import { enviarImagem, ErroApi, type Leitura } from "../api/cliente";
+import { removerRepetidos } from "../codigos";
 import { TIPOS_IMAGEM_ACEITOS } from "../config";
 import { reduzirImagem } from "./reduzirImagem";
 
 type Estado =
   | { situacao: "inicial" }
-  | { situacao: "preparando"; arquivo: File }
-  | { situacao: "pronta"; imagem: Blob }
-  | { situacao: "falha"; mensagem: string };
+  | { situacao: "preparando" }
+  | { situacao: "enviando" | "concluida" | "sem_codigo"; imagem: Blob }
+  /** Sem `imagem`, a falha veio antes do envio. */
+  | { situacao: "falha"; mensagem: string; imagem?: Blob };
 
 // O `Record` obriga todo tipo novo da configuração a ter nome.
 const NOMES_TIPOS: Record<(typeof TIPOS_IMAGEM_ACEITOS)[number], string> = {
@@ -23,61 +26,102 @@ const FORMATOS_ACEITOS = new Intl.ListFormat("pt-BR", { type: "disjunction" }).f
 const MENSAGENS_ANDAMENTO: Record<Estado["situacao"], string> = {
   inicial: `Escolha uma imagem com QR Code ou código de barras, em ${FORMATOS_ACEITOS}.`,
   preparando: "Preparando a imagem…",
-  pronta: "Imagem pronta. A leitura de imagens ainda não está disponível.",
+  enviando: "Enviando a imagem e procurando códigos…",
+  concluida: "Leitura concluída. Veja os resultados abaixo.",
+  sem_codigo: "Nenhum código foi encontrado na imagem. Tente uma nova foto com estas dicas:",
   falha: "",
 };
+
+const DICAS_FOTO = [
+  "Use boa luz.",
+  "Espere a câmera focar.",
+  "Mostre o código inteiro e sem reflexos.",
+  "Chegue mais perto do código.",
+];
+
+const MENSAGEM_FALHA_GENERICA =
+  "Não foi possível ler a imagem. Tente novamente ou escolha outra imagem.";
 
 /** O `setTimeout` dentro do quadro só roda depois que o navegador atualiza a tela. */
 const esperarPintura = () =>
   new Promise((resolver) => requestAnimationFrame(() => setTimeout(resolver)));
 
-export function TelaImagem() {
+type Props = {
+  /** Recebe as leituras sem repetidas, ou lista vazia quando outro arquivo é escolhido. */
+  aoLer: (leituras: Leitura[]) => void;
+};
+
+export function TelaImagem({ aoLer }: Props) {
   const [estado, setEstado] = useState<Estado>({ situacao: "inicial" });
   const [tentativa, setTentativa] = useState(0);
+  const refLeitura = useRef<AbortController | null>(null);
 
-  useEffect(() => {
-    if (estado.situacao !== "preparando") return;
-
-    let ativo = true;
-
-    async function preparar(arquivo: File) {
-      try {
-        // A redução ocupa a thread principal e impediria o andamento de aparecer.
-        await esperarPintura();
-        if (!ativo) return;
-        const imagem = await reduzirImagem(arquivo);
-        if (ativo) setEstado({ situacao: "pronta", imagem });
-      } catch {
-        if (!ativo) return;
-        setEstado({
-          situacao: "falha",
-          mensagem: "Não foi possível preparar a imagem. Escolha outra ou tire uma nova foto.",
-        });
-      }
-    }
-
-    void preparar(estado.arquivo);
-
-    // Outro arquivo ou a saída da tela descartam o resultado atrasado.
-    return () => {
-      ativo = false;
-    };
-  }, [estado]);
+  useEffect(() => () => refLeitura.current?.abort(), []);
 
   function escolherArquivo(evento: ChangeEvent<HTMLInputElement>) {
     const arquivo = evento.currentTarget.files?.[0];
     if (!arquivo) return;
 
+    refLeitura.current?.abort();
+    const controle = new AbortController();
+    refLeitura.current = controle;
+
+    aoLer([]);
     setTentativa((anterior) => anterior + 1);
     // O `accept` é só uma sugestão: o seletor permite escolher outros tipos.
     if (TIPOS_IMAGEM_ACEITOS.some((tipo) => tipo === arquivo.type)) {
-      setEstado({ situacao: "preparando", arquivo });
+      // Fora de um efeito, que o `StrictMode` poderia repetir, duplicando o envio.
+      void lerArquivo(arquivo, controle.signal);
     } else {
       setEstado({
         situacao: "falha",
         mensagem: `Este arquivo não é aceito. Escolha uma imagem ${FORMATOS_ACEITOS}.`,
       });
     }
+  }
+
+  /** Nunca rejeita. Depois de cancelada, não altera a tela nem entrega leituras. */
+  async function lerArquivo(arquivo: File, sinal: AbortSignal) {
+    setEstado({ situacao: "preparando" });
+
+    let imagem: Blob;
+    try {
+      // A redução ocupa a thread principal e impediria o andamento de aparecer.
+      await esperarPintura();
+      if (sinal.aborted) return;
+      imagem = await reduzirImagem(arquivo);
+    } catch {
+      if (sinal.aborted) return;
+      setEstado({
+        situacao: "falha",
+        mensagem: "Não foi possível preparar a imagem. Escolha outra ou tire uma nova foto.",
+      });
+      return;
+    }
+    if (sinal.aborted) return;
+    setEstado({ situacao: "enviando", imagem });
+
+    let leituras: Leitura[];
+    try {
+      leituras = await enviarImagem(imagem, sinal);
+    } catch (erro) {
+      if (sinal.aborted) return;
+      setEstado({
+        situacao: "falha",
+        // Outros erros são descartados porque poderiam citar o conteúdo lido, que é privado.
+        mensagem: erro instanceof ErroApi ? erro.message : MENSAGEM_FALHA_GENERICA,
+        imagem,
+      });
+      return;
+    }
+    if (sinal.aborted) return;
+
+    if (leituras.length === 0) {
+      setEstado({ situacao: "sem_codigo", imagem });
+      return;
+    }
+    setEstado({ situacao: "concluida", imagem });
+    aoLer(removerRepetidos(leituras));
   }
 
   return (
@@ -90,6 +134,13 @@ export function TelaImagem() {
           <p key={tentativa} className="aviso" role="alert">
             {estado.mensagem}
           </p>
+        )}
+        {estado.situacao === "sem_codigo" && (
+          <ul className="dicas">
+            {DICAS_FOTO.map((dica) => (
+              <li key={dica}>{dica}</li>
+            ))}
+          </ul>
         )}
       </div>
 
@@ -106,7 +157,7 @@ export function TelaImagem() {
         />
       </label>
 
-      {estado.situacao === "pronta" && <Previa imagem={estado.imagem} />}
+      {"imagem" in estado && estado.imagem && <Previa imagem={estado.imagem} />}
     </div>
   );
 }

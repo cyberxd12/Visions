@@ -32,6 +32,10 @@ vi.mock("../../frontend/src/api/cliente", async (importarOriginal) => ({
 const COPIADO = "Conteúdo copiado.";
 const NAO_COPIADO = "Não foi possível copiar. Selecione o texto acima e copie.";
 
+/** Com interpretação, o texto fica recolhido, e não "acima" do botão. */
+const NAO_COPIADO_RECOLHIDO =
+  "Não foi possível copiar. Abra “Conteúdo original”, selecione o texto e copie.";
+
 const writeText = vi.fn<Clipboard["writeText"]>();
 
 /** Só confirma que nada chega à rede. */
@@ -69,6 +73,8 @@ const montar = (texto: string, formato: FormatoCodigo = "qr_code", numero = 1) =
 const obterConteudo = (numero = 1) =>
   screen.getByRole("group", { name: `Conteúdo do código ${numero}` });
 const obterBotao = (numero = 1) => screen.getByRole("button", { name: `Copiar código ${numero}` });
+const obterBotaoOriginal = (numero: number) =>
+  screen.getByRole("button", { name: `Copiar conteúdo original do código ${numero}` });
 const obterCartao = (numero = 1) =>
   screen.getByRole("article", { name: new RegExp(`^Código ${numero}: `) });
 
@@ -402,8 +408,8 @@ function conferirConteudoExposto() {
   expect(resumirInterpretado()).toEqual(SEM_INTERPRETADOS);
 }
 
-async function conferirCopiaDoLido() {
-  await clicarEm(obterBotao(3));
+async function conferirCopiaDoLido(botao = obterBotao(3)) {
+  await clicarEm(botao);
   expect(writeText.mock.calls).toEqual([[LIDO.texto]]);
 }
 
@@ -465,16 +471,90 @@ test.each(INTERPRETADOS.map(([leitura, esperado]) => [leitura.tipo, leitura, esp
     // Os campos interpretados vêm antes do original, e fora dele.
     expect(resumirInterpretado()).toEqual({
       ...esperado,
-      botoes: [...esperado.botoes, "Copiar código 3"],
+      botoes: [...esperado.botoes, "Copiar conteúdo original do código 3"],
     });
     expect(detalhes.querySelector("dt, a")).toBeNull();
 
+    // Fora do bloco recolhido, o botão e o aviso dele ficam sempre à vista.
+    const botao = obterBotaoOriginal(3);
+    expect(botao.textContent).toBe("Copiar conteúdo original");
+    expect(detalhes).not.toContainElement(botao);
+    expect(botao).toBeVisible();
+    await conferirCopiaDoLido(botao);
+    expect(detalhes.open).toBe(false);
+    expect(screen.getByText(COPIADO)).toBeVisible();
+
     detalhes.open = true;
     expect(original).toBeVisible();
-    expect(detalhes).toContainElement(obterBotao(3));
-    await conferirCopiaDoLido();
   },
 );
+
+/** O botão de copiar o conteúdo lido é o último do cartão, e o aviso dele, a última região. */
+const obterUltimo = (seletor: string) =>
+  [...obterCartao(3).querySelectorAll<HTMLElement>(seletor)].at(-1)!;
+
+test.each(INTERPRETADOS.map(([leitura]) => [leitura.tipo, leitura] as const))(
+  "quando chega a interpretação do tipo %s, o botão é o mesmo e mantém o foco e o aviso",
+  async (_tipo, leitura) => {
+    const { rerender } = render(criarCartao({ estado: "interpretando" }));
+    const botao = obterBotao(3);
+    const regiao = obterRegiaoAviso(3);
+    await clicarEm(botao);
+    const aviso = regiao.firstElementChild;
+    expect(regiao.textContent).toBe(COPIADO);
+
+    rerender(criarCartao({ estado: "concluida", leitura }));
+
+    expect(obterBotaoOriginal(3)).toBe(botao);
+    expect(botao).toHaveFocus();
+    expect(obterUltimo("[aria-live]")).toBe(regiao);
+    // O mesmo elemento, para que o aviso não seja anunciado outra vez.
+    expect(regiao.firstElementChild).toBe(aviso);
+    expect(regiao.textContent).toBe(COPIADO);
+    expect(regiao).toBeVisible();
+  },
+);
+
+test.each([
+  ["concluir", COPIADO],
+  ["recusar", NAO_COPIADO_RECOLHIDO],
+] as const)(
+  "a cópia em andamento quando a interpretação chega ainda avisa ao %s",
+  async (resposta, aviso) => {
+    const { rerender } = render(criarCartao({ estado: "interpretando" }));
+    const copia = await iniciarCopia(3);
+
+    rerender(criarCartao({ estado: "concluida", leitura: INTERPRETADOS[0][0] }));
+    await copia[resposta]();
+
+    expect(obterUltimo("[aria-live]").textContent).toBe(aviso);
+  },
+);
+
+test.each<[string, Interpretacao | undefined, string]>([
+  ["sem interpretação", undefined, NAO_COPIADO],
+  ["interpretando", { estado: "interpretando" }, NAO_COPIADO],
+  ["com falha", { estado: "falha", mensagem: "Motivo fictício." }, NAO_COPIADO],
+  [
+    "do tipo texto",
+    { estado: "concluida", leitura: { ...DEVOLVIDO, tipo: "texto", dados: null } },
+    NAO_COPIADO,
+  ],
+  ...INTERPRETADOS.map(([leitura]): [string, Interpretacao, string] => [
+    `do tipo ${leitura.tipo}`,
+    { estado: "concluida", leitura },
+    NAO_COPIADO_RECOLHIDO,
+  ]),
+])("cartão %s: a falha da cópia diz onde está o texto", async (_nome, interpretacao, aviso) => {
+  writeText.mockRejectedValue(new Error("simulada"));
+  render(criarCartao(interpretacao));
+
+  await clicarEm(obterUltimo("button"));
+
+  const regiao = obterUltimo("[aria-live]");
+  expect(regiao.textContent).toBe(aviso);
+  expect(regiao).toBeVisible();
+});
 
 const QR: CodigoLido = { texto: "código fictício", formato: "qr_code" };
 const EAN: CodigoLido = { texto: "7891234567895", formato: "ean_13" };

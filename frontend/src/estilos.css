@@ -224,6 +224,12 @@ a.botao {
   background: #ffffff;
 }
 
+.dicas {
+  margin: var(--espaco-p) 0 0;
+  padding-left: var(--espaco-g);
+  color: var(--cor-texto-suave);
+}
+
 .lista-resultados {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

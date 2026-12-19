@@ -1,5 +1,6 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
+import { removerRepetidos } from "../codigos";
 import { INTERVALO_LEITURA_CAMERA_MS } from "../config";
 import { AvisoCamera } from "./AvisoCamera";
 import { decodificarQuadro, type CodigoLido } from "./decodificador";
@@ -26,14 +27,6 @@ function capturarQuadro(video: HTMLVideoElement, canvas: HTMLCanvasElement): Ima
   if (!contexto) throw new Error("O navegador não permitiu capturar o quadro.");
   contexto.drawImage(video, 0, 0);
   return contexto.getImageData(0, 0, largura, altura);
-}
-
-/** Em imagens difíceis, o leitor pode devolver o mesmo código mais de uma vez. */
-function removerRepetidos(codigos: CodigoLido[]) {
-  return codigos.filter(
-    ({ texto, formato }, indice) =>
-      codigos.findIndex((outro) => outro.texto === texto && outro.formato === formato) === indice,
-  );
 }
 
 const esperarIntervalo = () =>

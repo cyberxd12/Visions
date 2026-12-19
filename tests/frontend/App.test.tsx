@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { StrictMode } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { enviarImagem, enviarTexto, ErroApi, type Leitura } from "../../frontend/src/api/cliente";
 import { App } from "../../frontend/src/App";
 import type { CodigoLido } from "../../frontend/src/camera/decodificador";
+import { reduzirImagem } from "../../frontend/src/imagem/reduzirImagem";
 
 type AoLer = (codigos: CodigoLido[]) => void;
 
@@ -31,6 +32,9 @@ vi.mock("../../frontend/src/api/cliente", async (importarOriginal) => ({
   enviarImagem: vi.fn(),
 }));
 
+// O jsdom não decodifica imagens.
+vi.mock("../../frontend/src/imagem/reduzirImagem", () => ({ reduzirImagem: vi.fn() }));
+
 type Envio = {
   codigo: CodigoLido;
   sinal: AbortSignal;
@@ -40,6 +44,9 @@ type Envio = {
 
 /** Envios feitos, na ordem; cada um espera até o teste responder, mesmo se for cancelado. */
 let envios: Envio[];
+
+/** Quantas imagens o teste mandou ler; o `afterEach` recusa qualquer envio a mais. */
+let imagensEscolhidas: number;
 
 const buscar = vi.fn<typeof fetch>();
 const METODOS_CONSOLE = ["debug", "error", "info", "log", "warn"] as const;
@@ -51,6 +58,13 @@ beforeEach(() => {
   for (const metodo of METODOS_CONSOLE) vi.spyOn(console, metodo);
 
   envios = [];
+  imagensEscolhidas = 0;
+  // O jsdom não tem estas funções.
+  URL.createObjectURL = vi.fn(() => "blob:simulada");
+  URL.revokeObjectURL = vi.fn();
+  vi.mocked(reduzirImagem)
+    .mockReset()
+    .mockImplementation(async () => new Blob(["imagem reduzida"], { type: "image/jpeg" }));
   vi.mocked(enviarImagem).mockReset();
   vi.mocked(enviarTexto)
     .mockReset()
@@ -70,11 +84,13 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   const registros = METODOS_CONSOLE.flatMap((metodo) => vi.mocked(console[metodo]).mock.calls);
+  Reflect.deleteProperty(URL, "createObjectURL");
+  Reflect.deleteProperty(URL, "revokeObjectURL");
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   expect(registros).toEqual([]);
   expect(buscar).not.toHaveBeenCalled();
-  expect(enviarImagem).not.toHaveBeenCalled();
+  expect(enviarImagem).toHaveBeenCalledTimes(imagensEscolhidas);
 });
 
 type NomeAba = "Câmera" | "Imagem";
@@ -412,4 +428,159 @@ test("o status só tem a contagem, antes e depois das respostas", async () => {
   conferir();
   await envios[2].responder([LEITURA_EAN]);
   conferir();
+});
+
+function obterSeletor() {
+  const seletor = document.querySelector<HTMLInputElement>('input[type="file"]');
+  if (!seletor) throw new Error("O seletor de arquivo não está na tela");
+  return seletor;
+}
+
+const escolherArquivo = (tipo: string) =>
+  userEvent
+    .setup({ applyAccept: false })
+    .upload(obterSeletor(), new File(["conteúdo fictício"], "foto-ficticia", { type: tipo }));
+
+const abrirAba = (nome: NomeAba) => userEvent.setup().click(obterAba(nome));
+
+/** Escolhe uma imagem e deixa o envio dela esperando o teste responder. */
+async function iniciarImagem() {
+  let resolver!: (leituras: Leitura[]) => void;
+  let rejeitar!: (falha: unknown) => void;
+  vi.mocked(enviarImagem).mockReturnValueOnce(
+    new Promise((resolve, reject) => {
+      resolver = resolve;
+      rejeitar = reject;
+    }),
+  );
+  imagensEscolhidas++;
+  await escolherArquivo("image/jpeg");
+  await waitFor(() => expect(enviarImagem).toHaveBeenCalledTimes(imagensEscolhidas));
+  return {
+    sinal: vi.mocked(enviarImagem).mock.lastCall![1]!,
+    responder: (leituras: Leitura[]) => act(async () => resolver(leituras)),
+    falhar: (falha: unknown) => act(async () => rejeitar(falha)),
+  };
+}
+
+const lerContagem = () => obterResultados().getByRole("status").textContent;
+
+test.each<[string, Leitura[], string, string[][]]>([
+  ["um código", [LEITURA_LINK], "1 código lido.", [[LINK.texto, "link"]]],
+  [
+    "vários códigos, um deles repetido",
+    [LEITURA_WIFI, LEITURA_LINK, { ...LEITURA_WIFI }, LEITURA_EAN],
+    "3 códigos lidos.",
+    [[WIFI.texto, "wifi"], [LINK.texto, "link"], [EAN.texto]],
+  ],
+  ["nenhum código", [], "Nenhum código lido ainda.", []],
+])("imagem com %s: cartões já interpretados, sem enviar texto", async (_nome, leituras, contagem, cartoes) => {
+  render(<App />);
+  await abrirAba("Imagem");
+  const status = obterResultados().getByRole("status");
+  const imagem = await iniciarImagem();
+  expect(lerCartoes()).toEqual([]);
+
+  await imagem.responder(leituras);
+
+  expect(lerCartoes()).toEqual(cartoes);
+  expect(obterResultados().getByRole("status")).toBe(status);
+  expect(lerContagem()).toBe(contagem);
+  expect(envios).toEqual([]);
+});
+
+const ESCOLHAS: [string, () => Promise<unknown>][] = [
+  ["uma imagem", iniciarImagem],
+  ["um arquivo recusado", () => escolherArquivo("image/gif")],
+];
+
+test.each(
+  ESCOLHAS.flatMap(([escolha, escolher]) =>
+    RESPOSTAS_ATRASADAS.map(([resposta, concluir]) => [escolha, resposta, escolher, concluir] as const),
+  ),
+)(
+  "escolher %s cancela os envios da câmera, e a resposta antiga é ignorada: %s",
+  async (_escolha, _resposta, escolher, concluir) => {
+    render(<App />);
+    await entregar(LINK, WIFI);
+    await abrirAba("Imagem");
+    expect(envios.map(({ sinal }) => sinal.aborted)).toEqual([false, false]);
+
+    await escolher();
+    expect(envios.map(({ sinal }) => sinal.aborted)).toEqual([true, true]);
+    expect(lerCartoes()).toEqual([]);
+    expect(lerContagem()).toBe("Nenhum código lido ainda.");
+
+    const antes = document.body.innerHTML;
+    await concluir(envios[0]);
+    expect(document.body.innerHTML).toBe(antes);
+  },
+);
+
+test("a resposta antiga da câmera não altera os cartões da imagem", async () => {
+  render(<App />);
+  await entregar(WIFI);
+  await abrirAba("Imagem");
+  const imagem = await iniciarImagem();
+  await imagem.responder([LEITURA_LINK]);
+
+  await envios[0].responder([LEITURA_WIFI]);
+
+  expect(lerCartoes()).toEqual([[LINK.texto, "link"]]);
+});
+
+test("cancelar a janela de escolha mantém os cartões e os envios da câmera", async () => {
+  render(<App />);
+  await entregar(LINK);
+  await abrirAba("Imagem");
+
+  fireEvent.change(obterSeletor());
+
+  expect(envios[0].sinal.aborted).toBe(false);
+  await envios[0].responder([LEITURA_LINK]);
+  expect(lerCartoes()).toEqual([[LINK.texto, "link"]]);
+});
+
+type Imagem = Awaited<ReturnType<typeof iniciarImagem>>;
+
+test.each<[string, (imagem: Imagem) => Promise<void>]>([
+  ["sucesso", (imagem) => imagem.responder([LEITURA_LINK])],
+  ["ErroApi", (imagem) => imagem.falhar(new ErroApi("servidor"))],
+  ["motivo do cancelamento", (imagem) => imagem.falhar(imagem.sinal.reason)],
+])("sair da aba durante o envio da imagem o cancela: %s", async (_nome, concluir) => {
+  render(<App />);
+  await abrirAba("Imagem");
+  const imagem = await iniciarImagem();
+  expect(imagem.sinal.aborted).toBe(false);
+
+  await abrirAba("Câmera");
+  expect(imagem.sinal.aborted).toBe(true);
+  // Uma leitura nova da câmera não pode ser trocada pela resposta antiga da imagem.
+  await entregar(EAN);
+
+  const antes = document.body.innerHTML;
+  await concluir(imagem);
+  expect(document.body.innerHTML).toBe(antes);
+  expect(lerCartoes()).toEqual([[EAN.texto, "interpretando"]]);
+});
+
+test("os resultados da imagem sobrevivem à troca de aba", async () => {
+  render(<App />);
+  await abrirAba("Imagem");
+  const imagem = await iniciarImagem();
+  await imagem.responder([LEITURA_LINK, LEITURA_WIFI]);
+  const cartoes = obterResultados().getAllByRole("article");
+
+  for (const aba of ["Câmera", "Imagem"] as const) {
+    await abrirAba(aba);
+    const atuais = obterResultados().getAllByRole("article");
+    expect(atuais).toHaveLength(2);
+    // Os mesmos elementos: recriados, perderiam o aviso de cópia.
+    atuais.forEach((cartao, indice) => expect(cartao).toBe(cartoes[indice]));
+    expect(lerCartoes()).toEqual([
+      [LINK.texto, "link"],
+      [WIFI.texto, "wifi"],
+    ]);
+    expect(lerContagem()).toBe("2 códigos lidos.");
+  }
 });

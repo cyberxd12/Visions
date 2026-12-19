@@ -7,10 +7,18 @@ type Props = {
   /** Deve conter o rótulo e distinguir o botão de outros iguais na tela. */
   nomeAcessivel: string;
   avisoSucesso: string;
+  /** Deve dizer onde selecionar o texto; o padrão supõe que ele está visível acima do botão. */
+  avisoFalha?: string;
 };
 
-/** Botão de copiar e seu aviso. O texto precisa estar visível acima, para a cópia manual. */
-export function BotaoCopiar({ texto, rotulo, nomeAcessivel, avisoSucesso }: Props) {
+/** Botão de copiar e seu aviso. O texto precisa estar na tela, para a cópia manual. */
+export function BotaoCopiar({
+  texto,
+  rotulo,
+  nomeAcessivel,
+  avisoSucesso,
+  avisoFalha = "Não foi possível copiar. Selecione o texto acima e copie.",
+}: Props) {
   const [copia, setCopia] = useState<{ tentativa: number; copiou: boolean } | null>(null);
   const refTentativa = useRef(0);
 
@@ -45,9 +53,7 @@ export function BotaoCopiar({ texto, rotulo, nomeAcessivel, avisoSucesso }: Prop
       <div aria-live="polite">
         {copia && (
           <p key={copia.tentativa} className="aviso">
-            {copia.copiou
-              ? avisoSucesso
-              : "Não foi possível copiar. Selecione o texto acima e copie."}
+            {copia.copiou ? avisoSucesso : avisoFalha}
           </p>
         )}
       </div>

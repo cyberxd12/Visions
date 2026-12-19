@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 
-import { enviarTexto, ErroApi } from "./api/cliente";
+import { enviarTexto, ErroApi, type Leitura } from "./api/cliente";
 import type { CodigoLido } from "./camera/decodificador";
 import { TelaCamera } from "./camera/TelaCamera";
 import { TelaImagem } from "./imagem/TelaImagem";
@@ -46,20 +46,32 @@ export function App() {
 
   useEffect(() => () => refEnvios.current?.abort(), []);
 
-  /** Uma lista vazia indica que uma nova leitura começou. */
-  function receberCodigos(codigos: CodigoLido[]) {
+  /** Troca os resultados e cancela os envios da leitura anterior; devolve o sinal da nova. */
+  function iniciarLeitura(novos: Resultado[]): AbortSignal {
     refEnvios.current?.abort();
     const envios = new AbortController();
     refEnvios.current = envios;
 
-    setLeituraAtual((anterior) => ({
-      leitura: anterior.leitura + 1,
-      resultados: codigos.map((codigo) => ({
-        codigo,
-        interpretacao: { estado: "interpretando" },
+    setLeituraAtual((anterior) => ({ leitura: anterior.leitura + 1, resultados: novos }));
+    return envios.signal;
+  }
+
+  /** Uma lista vazia indica que uma nova leitura começou. */
+  function receberCodigos(codigos: CodigoLido[]) {
+    const sinal = iniciarLeitura(
+      codigos.map((codigo) => ({ codigo, interpretacao: { estado: "interpretando" } })),
+    );
+    codigos.forEach((codigo, indice) => void atualizarCartao(codigo, indice, sinal));
+  }
+
+  /** As leituras da imagem já chegam interpretadas; a lista vazia vale como em `receberCodigos`. */
+  function receberLeituras(leituras: Leitura[]) {
+    iniciarLeitura(
+      leituras.map((leitura) => ({
+        codigo: leitura,
+        interpretacao: { estado: "concluida", leitura },
       })),
-    }));
-    codigos.forEach((codigo, indice) => void atualizarCartao(codigo, indice, envios.signal));
+    );
   }
 
   async function atualizarCartao(codigo: CodigoLido, indice: number, sinal: AbortSignal) {
@@ -145,7 +157,7 @@ export function App() {
             (id === "camera" ? (
               <TelaCamera aoLer={receberCodigos} aoEnviarImagem={() => irParaAba("imagem")} />
             ) : (
-              <TelaImagem />
+              <TelaImagem aoLer={receberLeituras} />
             ))}
         </div>
       ))}
