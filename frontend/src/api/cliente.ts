@@ -3,6 +3,7 @@ import {
   FORMATOS_CODIGO,
   ROTA_LEITURA_IMAGEM,
   ROTA_LEITURA_TEXTO,
+  ROTA_LEITURA_TEXTOS,
   TEMPO_LIMITE_IMAGEM_MS,
   TEMPO_LIMITE_TEXTO_MS,
 } from "../config";
@@ -100,6 +101,29 @@ export function enviarTexto(
     TEMPO_LIMITE_TEXTO_MS,
     sinal,
   );
+}
+
+/**
+ * Interpreta, em um só envio, os códigos lidos pela câmera; devolve uma leitura por código, na
+ * mesma ordem. A API recusa lista vazia e o envio inteiro se um dos códigos for inválido.
+ *
+ * Rejeita com `ErroApi` ou, se `sinal` for abortado, com o motivo do próprio sinal.
+ */
+export async function enviarTextos(
+  codigos: CodigoLido[],
+  sinal?: AbortSignal,
+): Promise<Leitura[]> {
+  const leituras = await enviar(
+    ROTA_LEITURA_TEXTOS,
+    // A API recusa campos a mais, como a posição do código no vídeo.
+    JSON.stringify({ codigos: codigos.map(({ texto, formato }) => ({ texto, formato })) }),
+    "application/json",
+    TEMPO_LIMITE_TEXTO_MS,
+    sinal,
+  );
+  // Sem uma leitura por código, não dá para saber a qual deles cada uma pertence.
+  if (leituras.length !== codigos.length) throw new ErroApi("servidor");
+  return leituras;
 }
 
 /**
