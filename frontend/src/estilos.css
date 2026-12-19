@@ -547,42 +547,99 @@ a.botao {
   font-weight: 600;
 }
 
-/* Abertura animada não bloqueante do Visions */
-@keyframes visions-fundo-icone {
+/* Abertura contínua (emenda com a splash nativa do PWA) e entrada escalonada não bloqueante */
+.abertura {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: grid;
+  place-items: center;
+  background-color: var(--cor-fundo);
+  background-image:
+    radial-gradient(ellipse 115% 36% at 50% -4%, var(--cor-luz-topo), transparent 72%),
+    radial-gradient(4.5px 0.9px at 36px 36px, var(--cor-cruz-grade) 90%, transparent 100%),
+    radial-gradient(0.9px 4.5px at 36px 36px, var(--cor-cruz-grade) 90%, transparent 100%),
+    radial-gradient(circle 1.05px at 9px 9px, var(--cor-ponto-grade) 95%, transparent 100%),
+    linear-gradient(180deg, var(--cor-fundo-topo) 0%, var(--cor-fundo) 36%, var(--cor-fundo-base) 100%);
+  background-size:
+    100% 100%,
+    72px 72px,
+    72px 72px,
+    18px 18px,
+    100% 100%;
+  background-repeat: no-repeat, repeat, repeat, repeat, no-repeat;
+  pointer-events: none;
+  animation: visions-abertura-sair 440ms cubic-bezier(0.22, 1, 0.36, 1) 540ms forwards;
+}
+
+.abertura-icone {
+  animation: visions-abertura-elevar 440ms cubic-bezier(0.22, 1, 0.36, 1) 500ms forwards;
+}
+
+.icone-abertura {
+  width: 6.5rem;
+  height: 6.5rem;
+  filter: drop-shadow(0 10px 24px rgba(29, 78, 216, 0.24));
+}
+
+.icone-feixe {
+  opacity: 0;
+  filter: drop-shadow(0 0 10px rgba(191, 219, 254, 0.9));
+  animation: visions-feixe-abertura 460ms cubic-bezier(0.4, 0, 0.2, 1) 60ms both;
+}
+
+@keyframes visions-abertura-sair {
   from {
-    opacity: 0;
-    transform: scale(0.86);
+    opacity: 1;
+    visibility: visible;
   }
   to {
-    opacity: 1;
-    transform: scale(1);
+    opacity: 0;
+    visibility: hidden;
   }
 }
 
-@keyframes visions-mira-icone {
+@keyframes visions-abertura-elevar {
   from {
-    opacity: 0;
-    transform: scale(1.18);
+    opacity: 1;
+    transform: translateY(0) scale(1);
   }
   to {
-    opacity: 1;
-    transform: scale(1);
+    opacity: 0;
+    transform: translateY(-5.5rem) scale(0.68);
   }
 }
 
-@keyframes visions-qr-icone {
-  from {
+@keyframes visions-feixe-abertura {
+  0% {
     opacity: 0;
+    transform: translateY(0);
   }
-  to {
-    opacity: 1;
+  20% {
+    opacity: 0.9;
+  }
+  80% {
+    opacity: 0.9;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(224px);
+  }
+}
+
+@keyframes visions-mira-foco {
+  0% {
+    transform: scale(1.08);
+  }
+  100% {
+    transform: scale(1);
   }
 }
 
 @keyframes visions-entrar {
   from {
     opacity: 0;
-    transform: translateY(0.5rem);
+    transform: translateY(0.625rem);
   }
   to {
     opacity: 1;
@@ -602,47 +659,42 @@ a.botao {
   }
 }
 
-.icone-fundo,
 .icone-mira {
   transform-box: fill-box;
   transform-origin: center;
 }
 
-.icone-fundo {
-  animation: visions-fundo-icone 340ms cubic-bezier(0.22, 1, 0.36, 1) both;
+.icone-abertura .icone-mira {
+  animation: visions-mira-foco 340ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
-.icone-mira {
-  animation: visions-mira-icone 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-
-.icone-qr {
-  animation: visions-qr-icone 280ms ease-out 130ms both;
-}
-
-.marca-texto {
-  animation: visions-entrar 360ms cubic-bezier(0.22, 1, 0.36, 1) 80ms both;
+.cabecalho {
+  animation: visions-entrar 360ms cubic-bezier(0.22, 1, 0.36, 1) 560ms both;
 }
 
 .abas {
-  animation: visions-entrar 320ms cubic-bezier(0.22, 1, 0.36, 1) 70ms both;
+  animation: visions-entrar 340ms cubic-bezier(0.22, 1, 0.36, 1) 630ms both;
 }
 
 .pagina > .cartao {
-  animation: visions-entrar 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: visions-entrar 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .pagina > section.cartao {
-  animation-delay: 140ms;
+  animation: visions-entrar 360ms cubic-bezier(0.22, 1, 0.36, 1) 700ms both;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .icone-fundo,
-  .icone-mira,
-  .icone-qr,
-  .marca-texto,
+  .abertura {
+    display: none;
+  }
+
+  .icone-abertura .icone-mira,
+  .icone-feixe,
+  .cabecalho,
   .abas,
   .pagina > .cartao,
+  .pagina > section.cartao,
   .guia::after {
     animation: none;
   }
@@ -658,6 +710,10 @@ a.botao {
 @media (forced-colors: active) {
   body {
     background-image: none;
+  }
+
+  .abertura {
+    display: none;
   }
 
   .aba[aria-selected="true"] {

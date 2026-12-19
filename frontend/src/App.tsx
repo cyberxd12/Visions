@@ -38,10 +38,10 @@ async function interpretar(codigo: CodigoLido, sinal: AbortSignal): Promise<Inte
 }
 
 /** Ícone geométrico do Visions em SVG embutido, sem `<img>` nem pedidos externos. */
-function IconeVisions() {
+function IconeVisions({ comFeixe = false, classe = "icone-marca" }: { comFeixe?: boolean; classe?: string }) {
   return (
     <svg
-      className="icone-marca"
+      className={classe}
       viewBox="0 0 512 512"
       aria-hidden="true"
       focusable="false"
@@ -58,7 +58,21 @@ function IconeVisions() {
         </g>
         <rect x="277.5" y="277.5" width="49.5" height="49.5" rx="9" fill="#ffffff" />
       </g>
+      {comFeixe && (
+        <rect className="icone-feixe" x="108" y="138" width="296" height="12" rx="6" fill="#ffffff" />
+      )}
     </svg>
+  );
+}
+
+/** Emenda visual contínua com a tela de abertura nativa do PWA, sem bloquear interação nem leitores de tela. */
+function AberturaVisions() {
+  return (
+    <div className="abertura" aria-hidden="true">
+      <div className="abertura-icone">
+        <IconeVisions comFeixe classe="icone-marca icone-abertura" />
+      </div>
+    </div>
   );
 }
 
@@ -160,7 +174,9 @@ export function App() {
   }
 
   return (
-    <main className="pagina">
+    <>
+      <AberturaVisions />
+      <main className="pagina">
       <header className="cabecalho">
         <div className="marca">
           <IconeVisions />
@@ -240,5 +256,6 @@ export function App() {
         )}
       </section>
     </main>
+    </>
   );
 }
