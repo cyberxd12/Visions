@@ -1,8 +1,9 @@
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState, type ComponentProps } from "react";
 
 import { INTERVALO_LEITURA_CAMERA_MS } from "../config";
 import { criarAcumulador } from "./acumulador";
 import { AvisoCamera } from "./AvisoCamera";
+import { ContornoCodigos } from "./ContornoCodigos";
 import { decodificarQuadro, type CodigoLido } from "./decodificador";
 import { useCamera } from "./useCamera";
 
@@ -41,6 +42,7 @@ export function TelaCamera({ aoLer, aoEnviarImagem }: Props) {
   const { estado, iniciar, parar } = useCamera();
   const [leitura, setLeitura] = useState<Leitura>("lendo");
   const [quantidade, setQuantidade] = useState(0);
+  const [contorno, setContorno] = useState<ComponentProps<typeof ContornoCodigos> | null>(null);
   const [tentativa, setTentativa] = useState(0);
   const refVideo = useRef<HTMLVideoElement>(null);
   const refBotaoCamera = useRef<HTMLButtonElement>(null);
@@ -66,6 +68,7 @@ export function TelaCamera({ aoLer, aoEnviarImagem }: Props) {
     if (!video) return;
 
     let ativo = true;
+    let temContorno = false;
     const canvas = document.createElement("canvas");
     const acumulador = criarAcumulador();
 
@@ -84,7 +87,7 @@ export function TelaCamera({ aoLer, aoEnviarImagem }: Props) {
           const codigos = await decodificarQuadro(quadro);
           if (!ativo) return;
 
-          const { confirmados, deveConcluir } = acumulador.adicionarQuadro(
+          const { confirmados, visiveis, deveConcluir } = acumulador.adicionarQuadro(
             codigos,
             performance.now(),
           );
@@ -95,6 +98,15 @@ export function TelaCamera({ aoLer, aoEnviarImagem }: Props) {
             return;
           }
           if (mudouQuantidade) setQuantidade(confirmados.length);
+
+          // Quadros seguidos sem códigos não renderizam a tela de novo.
+          if (visiveis.length > 0) {
+            const posicoes = visiveis.map(({ cantos }) => cantos);
+            setContorno({ largura: quadro.width, altura: quadro.height, posicoes });
+          } else if (temContorno) {
+            setContorno(null);
+          }
+          temContorno = visiveis.length > 0;
         }
       } catch {
         // Pausar o vídeo antes de ele começar também rejeita `play()`; nesse caso, não há falha.
@@ -121,6 +133,7 @@ export function TelaCamera({ aoLer, aoEnviarImagem }: Props) {
   function recomecarLeitura() {
     setLeitura("lendo");
     setQuantidade(0);
+    setContorno(null);
   }
 
   function ligarCamera() {
@@ -141,6 +154,7 @@ export function TelaCamera({ aoLer, aoEnviarImagem }: Props) {
         <div className="visor">
           <video ref={refVideo} aria-label="Imagem da câmera" playsInline muted />
           {lendo && <div className="guia" aria-hidden="true" />}
+          {lendo && contorno && <ContornoCodigos {...contorno} />}
         </div>
       )}
 
