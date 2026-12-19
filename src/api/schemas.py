@@ -5,7 +5,7 @@ from enum import StrEnum
 
 from pydantic import AliasPath, BaseModel, ConfigDict, Field
 
-from src.config.constants import LIMITE_CARACTERES_TEXTO, FormatoCodigo
+from src.config.constants import LIMITE_CARACTERES_TEXTO, LIMITE_CODIGOS_ENVIO, FormatoCodigo
 from src.core.modelos import TipoConteudo
 
 
@@ -28,6 +28,14 @@ class EntradaTexto(_SchemaConteudo):
 
     texto: str = Field(min_length=1, max_length=LIMITE_CARACTERES_TEXTO)
     formato: FormatoCodigo
+
+
+class EntradaTextos(_SchemaConteudo):
+    """Códigos lidos pela câmera e enviados juntos."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    codigos: list[EntradaTexto] = Field(min_length=1, max_length=LIMITE_CODIGOS_ENVIO)
 
 
 # Nos schemas de dados, os opcionais não têm valor padrão: são sempre enviados, e a união
@@ -83,7 +91,7 @@ class Leitura(_SchemaConteudo):
 
 
 class RespostaLeituras(_SchemaConteudo):
-    """Códigos lidos, na resposta das duas rotas de leitura."""
+    """Códigos lidos, na resposta das rotas de leitura."""
 
     leituras: list[Leitura]
 
