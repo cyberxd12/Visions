@@ -38,6 +38,8 @@ export function TelaCamera({ aoLer, aoEnviarImagem }: Props) {
   const [tentativa, setTentativa] = useState(0);
   const refVideo = useRef<HTMLVideoElement>(null);
   const refBotaoCamera = useRef<HTMLButtonElement>(null);
+  /** Confirmados da leitura em andamento, ainda não entregues a `aoLer`. */
+  const refConfirmados = useRef<CodigoLido[]>([]);
 
   const stream = estado.situacao === "ligada" ? estado.stream : null;
   const lendo = stream !== null && leitura === "lendo";
@@ -45,8 +47,17 @@ export function TelaCamera({ aoLer, aoEnviarImagem }: Props) {
   const avisarLeitura = useEffectEvent(aoLer);
 
   useEffect(() => {
+    // Ponto único de entrega: vale ao concluir, falhar ou desligar. Ao desmontar a tela, o efeito
+    // não roda de novo, e os códigos são descartados.
+    if (!lendo) {
+      const confirmados = refConfirmados.current;
+      refConfirmados.current = [];
+      if (confirmados.length > 0) avisarLeitura(confirmados);
+      return;
+    }
+
     const video = refVideo.current;
-    if (!lendo || !video) return;
+    if (!video) return;
 
     let ativo = true;
     const canvas = document.createElement("canvas");
@@ -71,20 +82,23 @@ export function TelaCamera({ aoLer, aoEnviarImagem }: Props) {
             codigos,
             performance.now(),
           );
+          refConfirmados.current = confirmados;
           if (deveConcluir) {
-            avisarLeitura(confirmados);
             setLeitura("concluida");
             return;
           }
         }
       } catch {
         // Pausar o vídeo antes de ele começar também rejeita `play()`; nesse caso, não há falha.
-        if (ativo) setLeitura("falha");
+        if (!ativo) return;
+        // Com códigos já confirmados, vale mais entregá-los do que mostrar a falha.
+        setLeitura(refConfirmados.current.length > 0 ? "concluida" : "falha");
       }
     }
 
     // Atribuir de novo o mesmo stream reiniciaria o vídeo.
     if (video.srcObject !== stream) video.srcObject = stream;
+    refConfirmados.current = [];
     avisarLeitura([]);
     void lerQuadros(video);
 
