@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 
-import { enviarTexto, ErroApi, type Leitura } from "./api/cliente";
+import { enviarTextos, ErroApi, type Leitura } from "./api/cliente";
 import type { CodigoLido } from "./camera/decodificador";
 import { TelaCamera } from "./camera/TelaCamera";
 import { TelaImagem } from "./imagem/TelaImagem";
@@ -25,16 +25,20 @@ function descreverQuantidade(quantidade: number) {
   return quantidade === 1 ? "1 código lido." : `${quantidade} códigos lidos.`;
 }
 
-/** Nunca rejeita: toda falha vira uma mensagem para o cartão. */
-async function interpretar(codigo: CodigoLido, sinal: AbortSignal): Promise<Interpretacao> {
+/**
+ * Devolve uma interpretação por código, na mesma ordem.
+ *
+ * Nunca rejeita: uma falha vira a mesma mensagem para todos os cartões.
+ */
+async function interpretar(codigos: CodigoLido[], sinal: AbortSignal): Promise<Interpretacao[]> {
   try {
-    const [leitura] = await enviarTexto(codigo, sinal);
-    if (leitura) return { estado: "concluida", leitura };
+    const leituras = await enviarTextos(codigos, sinal);
+    return leituras.map((leitura) => ({ estado: "concluida", leitura }));
   } catch (erro) {
-    if (erro instanceof ErroApi) return { estado: "falha", mensagem: erro.message };
-    // O erro original é descartado porque poderia citar o conteúdo lido, que é privado.
+    // Outros erros são descartados porque poderiam citar o conteúdo lido, que é privado.
+    const mensagem = erro instanceof ErroApi ? erro.message : MENSAGEM_FALHA_GENERICA;
+    return codigos.map(() => ({ estado: "falha", mensagem }));
   }
-  return { estado: "falha", mensagem: MENSAGEM_FALHA_GENERICA };
 }
 
 /** Ícone geométrico do Visions em SVG embutido, sem `<img>` nem pedidos externos. */
@@ -89,19 +93,19 @@ export function App() {
   const [conexaoCaiu, setConexaoCaiu] = useState(false);
   if (!conectado && !conexaoCaiu) setConexaoCaiu(true);
 
-  const refEnvios = useRef<AbortController | null>(null);
+  const refEnvio = useRef<AbortController | null>(null);
 
-  useEffect(() => () => refEnvios.current?.abort(), []);
+  useEffect(() => () => refEnvio.current?.abort(), []);
 
-  /** Troca os resultados e cancela os envios da leitura anterior; devolve o sinal da nova. */
+  /** Troca os resultados e cancela o envio da leitura anterior; devolve o sinal da nova. */
   function iniciarLeitura(novos: Resultado[]): AbortSignal {
-    refEnvios.current?.abort();
-    const envios = new AbortController();
-    refEnvios.current = envios;
+    refEnvio.current?.abort();
+    const envio = new AbortController();
+    refEnvio.current = envio;
 
     setLeituraAtual((anterior) => ({ leitura: anterior.leitura + 1, resultados: novos }));
     setConexaoCaiu(false);
-    return envios.signal;
+    return envio.signal;
   }
 
   /** Uma lista vazia indica que uma nova leitura começou. */
@@ -112,9 +116,9 @@ export function App() {
       : { estado: "falha", mensagem: MENSAGEM_LIDO_SEM_CONEXAO };
     const sinal = iniciarLeitura(codigos.map((codigo) => ({ codigo, interpretacao })));
     // Não é enviado depois, quando a conexão volta: nada sai do aparelho sem ação da pessoa.
-    if (!podeEnviar) return;
+    if (!podeEnviar || codigos.length === 0) return;
 
-    codigos.forEach((codigo, indice) => void atualizarCartao(codigo, indice, sinal));
+    void atualizarCartoes(codigos, sinal);
   }
 
   /** As leituras da imagem já chegam interpretadas; a lista vazia vale como em `receberCodigos`. */
@@ -127,17 +131,18 @@ export function App() {
     );
   }
 
-  async function atualizarCartao(codigo: CodigoLido, indice: number, sinal: AbortSignal) {
-    const interpretacao = await interpretar(codigo, sinal);
+  async function atualizarCartoes(codigos: CodigoLido[], sinal: AbortSignal) {
+    const interpretacoes = await interpretar(codigos, sinal);
     // Uma resposta antiga não pode alterar a leitura atual.
     if (sinal.aborted) return;
 
     // Mantém `leitura`, para não recriar os cartões.
     setLeituraAtual((atual) => ({
       ...atual,
-      resultados: atual.resultados.map((resultado, posicao) =>
-        posicao === indice ? { ...resultado, interpretacao } : resultado,
-      ),
+      resultados: atual.resultados.map((resultado, posicao) => ({
+        ...resultado,
+        interpretacao: interpretacoes[posicao],
+      })),
     }));
   }
 

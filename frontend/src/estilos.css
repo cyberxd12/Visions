@@ -347,6 +347,33 @@ a.botao {
   animation: visions-varredura 2.4s ease-in-out infinite;
 }
 
+/* Cobre exatamente o vídeo, que define o tamanho do visor. */
+.contorno-codigos {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  forced-color-adjust: none;
+  pointer-events: none;
+}
+
+/* Cores fixas, porque o fundo é o vídeo, e não o tema. A espessura não muda com a resolução. */
+.contorno-codigos polygon {
+  fill: none;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+
+.contorno-borda {
+  stroke: #0b1220;
+  stroke-width: 7px;
+}
+
+.contorno-traco {
+  stroke: #8ab4ff;
+  stroke-width: 3px;
+}
+
 .tela-imagem {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

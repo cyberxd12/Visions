@@ -16,7 +16,7 @@ Leitor de QR Code e código de barras que funciona no navegador, pela câmera ou
 
 - Lê pela câmera do celular ou do computador, ou a partir de uma imagem JPEG, PNG ou WebP.
 - Detecta o formato automaticamente: QR Code, EAN-13, EAN-8, UPC-A, UPC-E, ITF, Code 128 e Code 39.
-- Mostra todos os códigos encontrados em uma imagem.
+- Lê vários códigos de uma vez, pela câmera ou em uma imagem. Na câmera, contorna cada código reconhecido, mostra quantos encontrou e pausa sozinha.
 - Pode ser instalado como aplicativo (PWA).
 - Sem conexão, a câmera continua lendo, mas mostra só o texto e o formato.
 
@@ -35,7 +35,7 @@ Em ITF, são aceitos só códigos de caixa (14 dígitos) e de boleto (44 dígito
 
 ## Privacidade e segurança
 
-- O vídeo da câmera é lido no próprio aparelho. Só o texto e o formato do código vão para a API.
+- O vídeo da câmera é lido no próprio aparelho. Só o texto e o formato dos códigos vão para a API.
 - A imagem enviada é processada em memória e não é gravada.
 - O conteúdo lido não é registrado em log, e não há histórico nem login.
 - Links nunca abrem sozinhos, e só endereços `http` e `https` podem ser abertos.
@@ -44,7 +44,7 @@ O app mostra o destino de um link, mas não verifica se ele é confiável. Em pa
 
 ## Como funciona
 
-1. **Câmera:** o navegador lê o código com `zxing-wasm` e envia o texto e o formato à API.
+1. **Câmera:** o navegador reúne os códigos de vários quadros com `zxing-wasm` e envia o texto e o formato de todos à API, em uma só requisição.
 2. **Imagem:** o navegador reduz a foto, se necessário, e a API lê os códigos com `zxing-cpp`.
 3. **Interpretação:** nos dois casos, o core identifica o tipo de conteúdo e extrai os dados.
 

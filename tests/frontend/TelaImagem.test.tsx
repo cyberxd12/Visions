@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import {
   enviarImagem,
-  enviarTexto,
+  enviarTextos,
   ErroApi,
   type Leitura,
   type MotivoErroApi,
@@ -25,7 +25,7 @@ vi.mock("../../frontend/src/camera/TelaCamera", () => ({ TelaCamera: () => null 
 vi.mock("../../frontend/src/api/cliente", async (importarOriginal) => ({
   ...(await importarOriginal<typeof import("../../frontend/src/api/cliente")>()),
   enviarImagem: vi.fn(),
-  enviarTexto: vi.fn(),
+  enviarTextos: vi.fn(),
 }));
 
 const reduzir = vi.mocked(reduzirImagem);
@@ -68,7 +68,7 @@ beforeEach(() => {
 
   reduzir.mockReset();
   enviar.mockReset();
-  vi.mocked(enviarTexto).mockReset();
+  vi.mocked(enviarTextos).mockReset();
   aoLer.mockReset();
   // O `accept` é só uma sugestão, e o usuário pode escolher outros tipos.
   // Sem `delay: null`, o `userEvent` espera um temporizador falso que ninguém avança.
@@ -86,7 +86,7 @@ afterEach(() => {
   expect(registros).toEqual([]);
   expect(buscar).not.toHaveBeenCalled();
   // As leituras da imagem já chegam interpretadas.
-  expect(enviarTexto).not.toHaveBeenCalled();
+  expect(enviarTextos).not.toHaveBeenCalled();
   expect([...urls.keys()]).toEqual([]);
 });
 

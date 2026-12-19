@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { StrictMode } from "react";
 import { afterEach, beforeEach, expect, onTestFinished, test, vi } from "vitest";
 
-import { enviarImagem, enviarTexto, ErroApi, type Leitura } from "../../frontend/src/api/cliente";
+import { enviarImagem, enviarTextos, ErroApi, type Leitura } from "../../frontend/src/api/cliente";
 import { App } from "../../frontend/src/App";
 import type { CodigoLido } from "../../frontend/src/camera/decodificador";
 import { reduzirImagem } from "../../frontend/src/imagem/reduzirImagem";
@@ -29,7 +29,7 @@ vi.mock("../../frontend/src/camera/TelaCamera", async (importarOriginal) => {
 // Mantém o `ErroApi` original, que o `App` reconhece com `instanceof`.
 vi.mock("../../frontend/src/api/cliente", async (importarOriginal) => ({
   ...(await importarOriginal<typeof import("../../frontend/src/api/cliente")>()),
-  enviarTexto: vi.fn(),
+  enviarTextos: vi.fn(),
   enviarImagem: vi.fn(),
 }));
 
@@ -37,7 +37,7 @@ vi.mock("../../frontend/src/api/cliente", async (importarOriginal) => ({
 vi.mock("../../frontend/src/imagem/reduzirImagem", () => ({ reduzirImagem: vi.fn() }));
 
 type Envio = {
-  codigo: CodigoLido;
+  codigos: CodigoLido[];
   sinal: AbortSignal;
   responder: (leituras: Leitura[]) => Promise<void>;
   falhar: (falha: unknown) => Promise<void>;
@@ -67,13 +67,13 @@ beforeEach(() => {
     .mockReset()
     .mockImplementation(async () => new Blob(["imagem reduzida"], { type: "image/jpeg" }));
   vi.mocked(enviarImagem).mockReset();
-  vi.mocked(enviarTexto)
+  vi.mocked(enviarTextos)
     .mockReset()
     .mockImplementation(
-      (codigo, sinal) =>
+      (codigos, sinal) =>
         new Promise((resolve, reject) => {
           envios.push({
-            codigo,
+            codigos,
             sinal: sinal!,
             responder: (leituras) => act(async () => resolve(leituras)),
             falhar: (falha) => act(async () => reject(falha)),
@@ -249,54 +249,39 @@ const lerCartoes = () =>
       return [original.textContent, ...estados];
     });
 
+/** Responde como a API: uma leitura por código, na mesma ordem. */
+const responderTudo = (envio: Envio) =>
+  envio.responder(
+    envio.codigos.map(
+      ({ texto }) => [LEITURA_LINK, LEITURA_WIFI, LEITURA_EAN].find((leitura) => leitura.texto === texto)!,
+    ),
+  );
+
 test.each([
   ["direto", undefined],
   ["em StrictMode", StrictMode],
-])("cada código lido é enviado uma só vez, sem esperar os outros (%s)", async (_nome, wrapper) => {
+])("vários códigos seguem em um só envio, e cada cartão mostra a própria interpretação (%s)", async (_nome, wrapper) => {
   render(<App />, { wrapper });
   expect(envios).toEqual([]);
 
-  await entregar(LINK, WIFI, EAN);
-  // Nenhum foi respondido ainda, e o envio leva só o texto e o formato.
-  expect(envios.map(({ codigo }) => codigo)).toEqual([LINK, WIFI, EAN]);
-  expect(envios.map(({ sinal }) => sinal.aborted)).toEqual([false, false, false]);
-  expect(lerCartoes()).toEqual([LINK, WIFI, EAN].map(({ texto }) => [texto, "interpretando"]));
+  await entregar(WIFI, LINK, EAN, WIFI);
+  expect(envios.map(({ codigos }) => codigos)).toEqual([[WIFI, LINK, EAN, WIFI]]);
+  expect(envios[0].sinal.aborted).toBe(false);
+  expect(lerCartoes()).toEqual([WIFI, LINK, EAN, WIFI].map(({ texto }) => [texto, "interpretando"]));
+  const cartoes = obterResultados().getAllByRole("article");
 
-  await envios[0].responder([LEITURA_LINK]);
-  await envios[1].falhar(new ErroApi("servidor"));
-  await envios[2].responder([LEITURA_EAN]);
-  expect(envios).toHaveLength(3);
-});
-
-test("respostas fora de ordem caem no cartão certo, e uma falha não afeta os outros", async () => {
-  render(<App />);
-  await entregar(LINK, WIFI, EAN, WIFI);
-  const falha = new ErroApi("sem_conexao");
-
-  await envios[3].responder([LEITURA_WIFI]);
+  await responderTudo(envios[0]);
   expect(lerCartoes()).toEqual([
-    [LINK.texto, "interpretando"],
-    [WIFI.texto, "interpretando"],
-    [EAN.texto, "interpretando"],
     [WIFI.texto, "wifi"],
-  ]);
-
-  await envios[1].falhar(falha);
-  expect(lerCartoes()).toEqual([
-    [LINK.texto, "interpretando"],
-    [WIFI.texto, `${AVISO_FALHA} ${falha.message}`],
-    [EAN.texto, "interpretando"],
-    [WIFI.texto, "wifi"],
-  ]);
-
-  await envios[2].responder([LEITURA_EAN]);
-  await envios[0].responder([LEITURA_LINK]);
-  expect(lerCartoes()).toEqual([
     [LINK.texto, "link"],
-    [WIFI.texto, `${AVISO_FALHA} ${falha.message}`],
     [EAN.texto],
     [WIFI.texto, "wifi"],
   ]);
+  // Recriados, os cartões perderiam o foco e o aviso de cópia.
+  obterResultados()
+    .getAllByRole("article")
+    .forEach((cartao, indice) => expect(cartao).toBe(cartoes[indice]));
+  expect(envios).toHaveLength(1);
 });
 
 // O `afterEach` confere que nenhum destes casos usa o `console`.
@@ -313,22 +298,24 @@ test.each<[string, (envio: Envio) => Promise<void>, string]>([
   ],
   ["erro desconhecido", (envio) => envio.falhar(new TypeError(DETALHE)), FALHA_GENERICA],
   ["rejeição sem Error", (envio) => envio.falhar(DETALHE), FALHA_GENERICA],
-  ["lista vazia", (envio) => envio.responder([]), FALHA_GENERICA],
-])("%s mostra a mensagem certa, sem detalhes técnicos", async (_nome, concluir, aviso) => {
+])("%s aparece em todos os cartões, sem detalhes técnicos", async (_nome, concluir, aviso) => {
   render(<App />);
-  await entregar(EAN);
+  await entregar(EAN, LINK, WIFI);
 
   await concluir(envios[0]);
 
-  expect(lerCartoes()).toEqual([[EAN.texto, aviso]]);
-  expect(obterResultados().getByRole("heading", { level: 3 }).textContent).toBe("Código 1: EAN-13");
+  expect(lerCartoes()).toEqual([EAN, LINK, WIFI].map(({ texto }) => [texto, aviso]));
+  expect(
+    obterResultados().getAllByRole("heading", { level: 3 }).map((titulo) => titulo.textContent),
+  ).toEqual(["Código 1: EAN-13", "Código 2: QR Code", "Código 3: QR Code"]);
+  expect(envios).toHaveLength(1);
   expect(document.documentElement.outerHTML).not.toMatch(
     new RegExp(`${DETALHE}|TypeError|ErroApi|tempo_esgotado`),
   );
 });
 
 const RESPOSTAS_ATRASADAS: [string, (envio: Envio) => Promise<void>][] = [
-  ["sucesso", (envio) => envio.responder([LEITURA_LINK])],
+  ["sucesso", responderTudo],
   ["ErroApi", (envio) => envio.falhar(new ErroApi("servidor"))],
   // É assim que o cliente rejeita quando o sinal é abortado.
   ["motivo do cancelamento", (envio) => envio.falhar(envio.sinal.reason)],
@@ -339,18 +326,18 @@ test.each(RESPOSTAS_ATRASADAS)(
   async (_nome, concluir) => {
     render(<App />);
     await entregar(LINK, WIFI);
+    await entregar(WIFI, LINK);
     const [antigo, outroAntigo] = envios;
 
     await entregar(EAN, WIFI);
-    expect(envios.map(({ sinal }) => sinal.aborted)).toEqual([true, true, false, false]);
+    expect(envios.map(({ sinal }) => sinal.aborted)).toEqual([true, true, false]);
 
     const antes = document.body.innerHTML;
     await concluir(antigo);
     expect(document.body.innerHTML).toBe(antes);
 
     // A leitura atual continua valendo, e não é desfeita por outra resposta antiga.
-    await envios[2].responder([LEITURA_EAN]);
-    await envios[3].responder([LEITURA_WIFI]);
+    await responderTudo(envios[2]);
     await concluir(outroAntigo);
     expect(lerCartoes()).toEqual([[EAN.texto], [WIFI.texto, "wifi"]]);
   },
@@ -372,41 +359,45 @@ test.each(RESPOSTAS_ATRASADAS)(
   },
 );
 
-test.each(RESPOSTAS_ATRASADAS)("desmontar cancela os envios: %s", async (_nome, concluir) => {
+test.each(RESPOSTAS_ATRASADAS)("desmontar cancela o envio: %s", async (_nome, concluir) => {
   const { unmount } = render(<App />);
   await entregar(LINK, WIFI);
 
   unmount();
-  expect(envios.map(({ sinal }) => sinal.aborted)).toEqual([true, true]);
+  expect(envios.map(({ sinal }) => sinal.aborted)).toEqual([true]);
 
   await concluir(envios[0]);
   expect(document.body.textContent).toBe("");
 });
 
-test("trocar de aba não cancela o envio, e a resposta aparece", async () => {
-  const usuario = userEvent.setup();
+test.each([
+  ["na outra aba", ["Imagem"]],
+  ["depois de voltar", ["Imagem", "Câmera"]],
+] as const)("trocar de aba não cancela o envio, e a resposta aparece %s", async (_nome, abas) => {
   render(<App />);
   await entregar(LINK, WIFI);
 
-  await usuario.click(obterAba("Imagem"));
-  expect(envios.map(({ sinal }) => sinal.aborted)).toEqual([false, false]);
-  await envios[0].responder([LEITURA_LINK]);
-  expect(lerCartoes()).toEqual([
-    [LINK.texto, "link"],
-    [WIFI.texto, "interpretando"],
-  ]);
+  for (const aba of abas) {
+    await abrirAba(aba);
+    expect(envios.map(({ sinal }) => sinal.aborted)).toEqual([false]);
+    expect(lerCartoes()).toEqual([LINK, WIFI].map(({ texto }) => [texto, "interpretando"]));
+  }
 
-  await usuario.click(obterAba("Câmera"));
-  expect(envios.map(({ sinal }) => sinal.aborted)).toEqual([false, false]);
-  await envios[1].responder([LEITURA_WIFI]);
-  expect(lerCartoes()).toEqual([
+  await responderTudo(envios[0]);
+  const interpretados = [
     [LINK.texto, "link"],
     [WIFI.texto, "wifi"],
-  ]);
-  expect(envios).toHaveLength(2);
+  ];
+  expect(lerCartoes()).toEqual(interpretados);
+  await abrirAba("Câmera");
+  expect(lerCartoes()).toEqual(interpretados);
+  expect(envios).toHaveLength(1);
 });
 
-test("o status só tem a contagem, antes e depois das respostas", async () => {
+test.each<[string, (envio: Envio) => Promise<void>]>([
+  ["do sucesso", responderTudo],
+  ["da falha", (envio) => envio.falhar(new ErroApi("servidor"))],
+])("o status só tem a contagem, antes e depois %s", async (_nome, concluir) => {
   render(<App />);
   const status = obterResultados().getByRole("status");
   await entregar(LINK, WIFI, EAN);
@@ -425,11 +416,7 @@ test("o status só tem a contagem, antes e depois das respostas", async () => {
   };
 
   conferir();
-  await envios[0].responder([LEITURA_LINK]);
-  conferir();
-  await envios[1].falhar(new ErroApi("servidor"));
-  conferir();
-  await envios[2].responder([LEITURA_EAN]);
+  await concluir(envios[0]);
   conferir();
 });
 
@@ -506,15 +493,15 @@ test.each(
     RESPOSTAS_ATRASADAS.map(([resposta, concluir]) => [escolha, resposta, escolher, concluir] as const),
   ),
 )(
-  "escolher %s cancela os envios da câmera, e a resposta antiga é ignorada: %s",
+  "escolher %s cancela o envio da câmera, e a resposta antiga é ignorada: %s",
   async (_escolha, _resposta, escolher, concluir) => {
     render(<App />);
     await entregar(LINK, WIFI);
     await abrirAba("Imagem");
-    expect(envios.map(({ sinal }) => sinal.aborted)).toEqual([false, false]);
+    expect(envios.map(({ sinal }) => sinal.aborted)).toEqual([false]);
 
     await escolher();
-    expect(envios.map(({ sinal }) => sinal.aborted)).toEqual([true, true]);
+    expect(envios.map(({ sinal }) => sinal.aborted)).toEqual([true]);
     expect(lerCartoes()).toEqual([]);
     expect(lerContagem()).toBe("Nenhum código lido ainda.");
 
@@ -536,7 +523,7 @@ test("a resposta antiga da câmera não altera os cartões da imagem", async () 
   expect(lerCartoes()).toEqual([[LINK.texto, "link"]]);
 });
 
-test("cancelar a janela de escolha mantém os cartões e os envios da câmera", async () => {
+test("cancelar a janela de escolha mantém os cartões e o envio da câmera", async () => {
   render(<App />);
   await entregar(LINK);
   await abrirAba("Imagem");
@@ -633,12 +620,12 @@ test.each([
   expect(lerCartoes()).toEqual(cartoes);
 
   await entregar(LINK);
-  expect(envios.map(({ codigo }) => codigo)).toEqual([LINK]);
+  expect(envios.map(({ codigos }) => codigos)).toEqual([[LINK]]);
   await envios[0].responder([LEITURA_LINK]);
   expect(lerCartoes()).toEqual([[LINK.texto, "link"]]);
 });
 
-test("leitura sem conexão também cancela os envios da anterior", async () => {
+test("leitura sem conexão também cancela o envio da anterior", async () => {
   render(<App />);
   await entregar(WIFI);
   mudarConexao(false);
@@ -650,33 +637,33 @@ test("leitura sem conexão também cancela os envios da anterior", async () => {
   expect(lerCartoes()).toEqual([[EAN.texto, FALHA_LIDO_SEM_CONEXAO]]);
 });
 
-test("a queda durante o envio não cancela nada e mantém o que já foi interpretado", async () => {
+const SEM_CONEXAO = new ErroApi("sem_conexao");
+
+test.each<[string, (envio: Envio) => Promise<void>, string[][]]>([
+  // A resposta que já estava a caminho ainda vale.
+  ["a resposta", responderTudo, [[LINK.texto, "link"], [WIFI.texto, "wifi"], [EAN.texto]]],
+  [
+    "a falha",
+    (envio) => envio.falhar(SEM_CONEXAO),
+    [LINK, WIFI, EAN].map(({ texto }) => [texto, `${AVISO_FALHA} ${SEM_CONEXAO.message}`]),
+  ],
+])("a queda durante o envio não o cancela, e %s vale para todos os cartões", async (_nome, concluir, cartoes) => {
   render(<App />);
   await entregar(LINK, WIFI, EAN);
-  await envios[0].responder([LEITURA_LINK]);
 
   mudarConexao(false);
-  expect(envios.map(({ sinal }) => sinal.aborted)).toEqual([false, false, false]);
-  expect(lerCartoes()).toEqual([
-    [LINK.texto, "link"],
-    [WIFI.texto, "interpretando"],
-    [EAN.texto, "interpretando"],
-  ]);
+  expect(envios.map(({ sinal }) => sinal.aborted)).toEqual([false]);
+  expect(lerCartoes()).toEqual([LINK, WIFI, EAN].map(({ texto }) => [texto, "interpretando"]));
 
-  const falha = new ErroApi("sem_conexao");
-  await envios[1].falhar(falha);
-  // A resposta que já estava a caminho ainda vale.
-  await envios[2].responder([LEITURA_EAN]);
-  const cartoes = [
-    [LINK.texto, "link"],
-    [WIFI.texto, `${AVISO_FALHA} ${falha.message}`],
-    [EAN.texto],
-  ];
+  await concluir(envios[0]);
   expect(lerCartoes()).toEqual(cartoes);
 
+  // Nem a volta nem outra queda mexem no que já terminou, e nada é enviado de novo.
   mudarConexao(true);
   expect(lerCartoes()).toEqual(cartoes);
-  expect(envios).toHaveLength(3);
+  mudarConexao(false);
+  expect(lerCartoes()).toEqual(cartoes);
+  expect(envios).toHaveLength(1);
 });
 
 test.each<[string, () => Promise<unknown>]>([

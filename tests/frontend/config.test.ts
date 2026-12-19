@@ -79,6 +79,7 @@ test.each([
   "LIMITE_BYTES_IMAGEM",
   "LIMITE_PIXELS_IMAGEM",
   "LIMITE_CARACTERES_TEXTO",
+  "LIMITE_CODIGOS_ENVIO",
   "TAMANHO_ITF_CAIXA",
   "TAMANHO_ITF_BOLETO",
 ] as const)("%s é igual ao da API", (nome) => {
@@ -86,7 +87,7 @@ test.each([
 });
 
 test.each([
-  ["ROTA_LEITURA_TEXTO", config.ROTA_LEITURA_TEXTO, "ler_texto"],
+  ["ROTA_LEITURA_TEXTOS", config.ROTA_LEITURA_TEXTOS, "ler_textos"],
   ["ROTA_LEITURA_IMAGEM", config.ROTA_LEITURA_IMAGEM, "ler_imagem"],
 ])("%s é igual à rota da API", (_nome, rota, funcao) => {
   expect(rota).toBe(extrairRota(funcao));

@@ -11,6 +11,7 @@ from pydantic import BaseModel, ValidationError
 from src.api.schemas import (
     CodigoErro,
     EntradaTexto,
+    EntradaTextos,
     Leitura,
     RespostaErro,
     RespostaLeituras,
@@ -20,7 +21,7 @@ from src.api.schemas import (
     SaidaPix,
     SaidaWifi,
 )
-from src.config.constants import FormatoCodigo
+from src.config.constants import LIMITE_CODIGOS_ENVIO, FormatoCodigo
 from src.core.modelos import (
     CodigoDecodificado,
     ConteudoInterpretado,
@@ -36,6 +37,8 @@ from src.core.modelos import (
 LIMITE_CARACTERES = 7_089
 
 SEGREDO = "segredo-fictício"
+
+ITEM = {"texto": "a", "formato": "qr_code"}
 
 
 def criar_conteudo(
@@ -253,11 +256,55 @@ def test_entrada_recusada(corpo: dict[str, object], campo: str, erro: str) -> No
     assert [(item["loc"], item["type"]) for item in excecao.value.errors()] == [((campo,), erro)]
 
 
+@pytest.mark.parametrize("quantidade", [1, LIMITE_CODIGOS_ENVIO])
+def test_lote_aceita_quantidade(quantidade: int) -> None:
+    entrada = EntradaTextos.model_validate({"codigos": [ITEM] * quantidade})
+
+    assert para_json(entrada) == {"codigos": [ITEM] * quantidade}
+
+
+@pytest.mark.parametrize(
+    ("corpo", "local", "erro"),
+    [
+        pytest.param({}, ("codigos",), "missing", id="sem_campo"),
+        pytest.param({"codigos": []}, ("codigos",), "too_short", id="lista_vazia"),
+        pytest.param(
+            {"codigos": [ITEM] * (LIMITE_CODIGOS_ENVIO + 1)},
+            ("codigos",),
+            "too_long",
+            id="um_codigo_alem_do_limite",
+        ),
+        pytest.param(
+            {"codigos": [ITEM], "extra": 1}, ("extra",), "extra_forbidden", id="campo_a_mais"
+        ),
+        pytest.param(
+            {"codigos": [ITEM, {**ITEM, "extra": 1}]},
+            ("codigos", 1, "extra"),
+            "extra_forbidden",
+            id="campo_a_mais_no_item",
+        ),
+        pytest.param(
+            {"codigos": [ITEM, {**ITEM, "texto": ""}, ITEM]},
+            ("codigos", 1, "texto"),
+            "string_too_short",
+            id="um_item_invalido",
+        ),
+    ],
+)
+def test_lote_recusado(corpo: dict[str, object], local: tuple[str | int, ...], erro: str) -> None:
+    with pytest.raises(ValidationError) as excecao:
+        EntradaTextos.model_validate(corpo)
+
+    assert [(item["loc"], item["type"]) for item in excecao.value.errors()] == [(local, erro)]
+
+
 def test_conteudo_nao_aparece_na_representacao() -> None:
     conteudo = criar_conteudo(DadosWifi(SEGREDO, SEGREDO, SEGREDO), SEGREDO)
     leitura = Leitura.model_validate(conteudo)
+    entrada = EntradaTexto(texto=SEGREDO, formato=FormatoCodigo.QR_CODE)
     modelos = [
-        EntradaTexto(texto=SEGREDO, formato=FormatoCodigo.QR_CODE),
+        entrada,
+        EntradaTextos(codigos=[entrada]),
         leitura,
         leitura.dados,
         RespostaLeituras(leituras=[leitura]),
@@ -283,6 +330,18 @@ def test_conteudo_nao_aparece_na_representacao() -> None:
             EntradaTexto,
             {"texto": "a", "formato": "qr_code", "extra": SEGREDO},
             id="campo_a_mais",
+        ),
+        pytest.param(EntradaTextos, {"codigos": SEGREDO}, id="lote_em_texto"),
+        pytest.param(
+            EntradaTextos,
+            {"codigos": [{**ITEM, "texto": SEGREDO}] * (LIMITE_CODIGOS_ENVIO + 1)},
+            id="lote_acima_do_limite",
+        ),
+        pytest.param(
+            EntradaTextos, {"codigos": [ITEM], "extra": SEGREDO}, id="campo_a_mais_no_lote"
+        ),
+        pytest.param(
+            EntradaTextos, {"codigos": [{**ITEM, "formato": SEGREDO}]}, id="item_invalido_no_lote"
         ),
         pytest.param(Leitura, {"codigo": {"texto": SEGREDO}}, id="leitura"),
         pytest.param(

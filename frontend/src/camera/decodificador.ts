@@ -13,6 +13,15 @@ import { TAMANHO_ITF_BOLETO, TAMANHO_ITF_CAIXA, type FormatoCodigo } from "../co
 
 export type CodigoLido = { texto: string; formato: FormatoCodigo };
 
+/** Ponto em pixels do quadro, a partir do canto superior esquerdo. */
+export type Ponto = { x: number; y: number };
+
+/** Código com a posição no quadro, que só serve à tela e não vai para a API. */
+export type CodigoLocalizado = CodigoLido & {
+  /** Na ordem do contorno, começando pelo canto superior esquerdo do próprio código. */
+  cantos: [Ponto, Ponto, Ponto, Ponto];
+};
+
 // As chaves também definem os formatos pedidos na leitura.
 const FORMATOS_ZXING = {
   QRCode: "qr_code",
@@ -66,6 +75,14 @@ function converterCodigo({ format, symbology, text, extra }: ReadResult): Codigo
   return { texto: text, formato };
 }
 
+function localizarCodigo(resultado: ReadResult): CodigoLocalizado {
+  const { topLeft, topRight, bottomRight, bottomLeft } = resultado.position;
+  return {
+    ...converterCodigo(resultado),
+    cantos: [topLeft, topRight, bottomRight, bottomLeft],
+  };
+}
+
 /** Confere o último dígito pelo cálculo GS1, com pesos 3 e 1 alternados a partir do primeiro. */
 function temDigitoVerificadorValido(texto: string): boolean {
   // O último dígito fica com peso 1, e por isso a soma completa é múltipla de 10.
@@ -89,11 +106,11 @@ function ehCodigoAceito({ texto, formato }: CodigoLido): boolean {
 }
 
 /**
- * Lê os códigos do quadro, sem os ITF que parecem pedaços de outro código. Se não restar nenhum,
- * devolve lista vazia. Rejeita se o leitor não carregar.
+ * Lê os códigos do quadro, com a posição, sem os ITF que parecem pedaços de outro código.
+ * Se não restar nenhum, devolve lista vazia. Rejeita se o leitor não carregar.
  */
-export async function decodificarQuadro(quadro: ImageData): Promise<CodigoLido[]> {
+export async function decodificarQuadro(quadro: ImageData): Promise<CodigoLocalizado[]> {
   await carregarLeitor();
   const codigos = await readBarcodes(quadro, OPCOES_LEITURA);
-  return codigos.map(converterCodigo).filter(ehCodigoAceito);
+  return codigos.map(localizarCodigo).filter(ehCodigoAceito);
 }

@@ -1,13 +1,14 @@
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState, type ComponentProps } from "react";
 
-import { removerRepetidos } from "../codigos";
 import { INTERVALO_LEITURA_CAMERA_MS } from "../config";
+import { criarAcumulador } from "./acumulador";
 import { AvisoCamera } from "./AvisoCamera";
+import { ContornoCodigos } from "./ContornoCodigos";
 import { decodificarQuadro, type CodigoLido } from "./decodificador";
 import { useCamera } from "./useCamera";
 
 type Props = {
-  /** Recebe os códigos encontrados, ou uma lista vazia quando uma nova leitura começa. */
+  /** Recebe todos os códigos ao fim da leitura, ou uma lista vazia quando uma nova começa. */
   aoLer: (codigos: CodigoLido[]) => void;
   aoEnviarImagem: () => void;
 };
@@ -29,15 +30,24 @@ function capturarQuadro(video: HTMLVideoElement, canvas: HTMLCanvasElement): Ima
   return contexto.getImageData(0, 0, largura, altura);
 }
 
+function descreverAndamento(quantidade: number) {
+  if (quantidade === 0) return "Aponte a câmera para o código.";
+  return quantidade === 1 ? "1 código encontrado." : `${quantidade} códigos encontrados.`;
+}
+
 const esperarIntervalo = () =>
   new Promise((resolver) => setTimeout(resolver, INTERVALO_LEITURA_CAMERA_MS));
 
 export function TelaCamera({ aoLer, aoEnviarImagem }: Props) {
   const { estado, iniciar, parar } = useCamera();
   const [leitura, setLeitura] = useState<Leitura>("lendo");
+  const [quantidade, setQuantidade] = useState(0);
+  const [contorno, setContorno] = useState<ComponentProps<typeof ContornoCodigos> | null>(null);
   const [tentativa, setTentativa] = useState(0);
   const refVideo = useRef<HTMLVideoElement>(null);
   const refBotaoCamera = useRef<HTMLButtonElement>(null);
+  /** Confirmados da leitura em andamento, ainda não entregues a `aoLer`. */
+  const refConfirmados = useRef<CodigoLido[]>([]);
 
   const stream = estado.situacao === "ligada" ? estado.stream : null;
   const lendo = stream !== null && leitura === "lendo";
@@ -45,11 +55,22 @@ export function TelaCamera({ aoLer, aoEnviarImagem }: Props) {
   const avisarLeitura = useEffectEvent(aoLer);
 
   useEffect(() => {
+    // Ponto único de entrega: vale ao concluir, falhar ou desligar. Ao desmontar a tela, o efeito
+    // não roda de novo, e os códigos são descartados.
+    if (!lendo) {
+      const confirmados = refConfirmados.current;
+      refConfirmados.current = [];
+      if (confirmados.length > 0) avisarLeitura(confirmados);
+      return;
+    }
+
     const video = refVideo.current;
-    if (!lendo || !video) return;
+    if (!video) return;
 
     let ativo = true;
+    let temContorno = false;
     const canvas = document.createElement("canvas");
+    const acumulador = criarAcumulador();
 
     async function lerQuadros(video: HTMLVideoElement) {
       try {
@@ -60,21 +81,44 @@ export function TelaCamera({ aoLer, aoEnviarImagem }: Props) {
           if (!ativo) return;
 
           const quadro = capturarQuadro(video, canvas);
-          const codigos = quadro ? await decodificarQuadro(quadro) : [];
-          if (ativo && codigos.length > 0) {
-            avisarLeitura(removerRepetidos(codigos));
+          // Sem imagem não houve análise, e o acumulador contaria uma lista vazia como quadro.
+          if (!quadro) continue;
+
+          const codigos = await decodificarQuadro(quadro);
+          if (!ativo) return;
+
+          const { confirmados, visiveis, deveConcluir } = acumulador.adicionarQuadro(
+            codigos,
+            performance.now(),
+          );
+          const mudouQuantidade = confirmados.length !== refConfirmados.current.length;
+          refConfirmados.current = confirmados;
+          if (deveConcluir) {
             setLeitura("concluida");
             return;
           }
+          if (mudouQuantidade) setQuantidade(confirmados.length);
+
+          // Quadros seguidos sem códigos não renderizam a tela de novo.
+          if (visiveis.length > 0) {
+            const posicoes = visiveis.map(({ cantos }) => cantos);
+            setContorno({ largura: quadro.width, altura: quadro.height, posicoes });
+          } else if (temContorno) {
+            setContorno(null);
+          }
+          temContorno = visiveis.length > 0;
         }
       } catch {
         // Pausar o vídeo antes de ele começar também rejeita `play()`; nesse caso, não há falha.
-        if (ativo) setLeitura("falha");
+        if (!ativo) return;
+        // Com códigos já confirmados, vale mais entregá-los do que mostrar a falha.
+        setLeitura(refConfirmados.current.length > 0 ? "concluida" : "falha");
       }
     }
 
     // Atribuir de novo o mesmo stream reiniciaria o vídeo.
     if (video.srcObject !== stream) video.srcObject = stream;
+    refConfirmados.current = [];
     avisarLeitura([]);
     void lerQuadros(video);
 
@@ -86,16 +130,22 @@ export function TelaCamera({ aoLer, aoEnviarImagem }: Props) {
     };
   }, [lendo, stream]);
 
+  function recomecarLeitura() {
+    setLeitura("lendo");
+    setQuantidade(0);
+    setContorno(null);
+  }
+
   function ligarCamera() {
     setTentativa((anterior) => anterior + 1);
-    setLeitura("lendo");
+    recomecarLeitura();
     void iniciar();
   }
 
   function lerDeNovo() {
     // Este botão some ao retomar a leitura, e o foco se perderia.
     refBotaoCamera.current?.focus();
-    setLeitura("lendo");
+    recomecarLeitura();
   }
 
   return (
@@ -104,6 +154,7 @@ export function TelaCamera({ aoLer, aoEnviarImagem }: Props) {
         <div className="visor">
           <video ref={refVideo} aria-label="Imagem da câmera" playsInline muted />
           {lendo && <div className="guia" aria-hidden="true" />}
+          {lendo && contorno && <ContornoCodigos {...contorno} />}
         </div>
       )}
 
@@ -111,7 +162,8 @@ export function TelaCamera({ aoLer, aoEnviarImagem }: Props) {
         <p>Inicie a câmera para ler um QR Code ou código de barras.</p>
       )}
       {estado.situacao === "iniciando" && <p>Permita o uso da câmera, se o navegador pedir.</p>}
-      {lendo && <p>Aponte a câmera para o código.</p>}
+      {/* O mesmo elemento recebe a instrução e o contador, para que a mudança seja anunciada. */}
+      {lendo && <p aria-live="polite">{descreverAndamento(quantidade)}</p>}
       {stream && leitura === "concluida" && <p>Leitura pausada.</p>}
       {stream && leitura === "falha" && (
         <p className="aviso" role="alert">

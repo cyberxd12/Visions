@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
-import type { CodigoLido } from "../../frontend/src/camera/decodificador";
+import type {
+  CodigoLido,
+  CodigoLocalizado,
+  Ponto,
+} from "../../frontend/src/camera/decodificador";
 
 // Tipos mínimos do Node, porque `@types/node` não está instalado.
 declare const process: {
@@ -32,6 +36,9 @@ const casos: CasoReferencia[] = JSON.parse(
 const ESCALA = 4;
 const MARGEM = 40;
 const ALTURA_BARRAS = 50;
+
+// Dois módulos, em pixels: a biblioteca não devolve a borda exata do desenho.
+const TOLERANCIA_CANTOS = 2 * ESCALA;
 
 /** Desenha os módulos ("1" é preto); uma única linha representa barras. */
 function desenhar(modulos: string[]): ImageData {
@@ -107,7 +114,44 @@ const itfBoleto = obterCaso("ITF com 44 dígitos");
 const itfRecusado = obterCaso("ITF com 8 dígitos, tamanho não aceito");
 
 const buscar = vi.fn<typeof fetch>();
-let decodificarQuadro: (quadro: ImageData) => Promise<CodigoLido[]>;
+let decodificarQuadro: (quadro: ImageData) => Promise<CodigoLocalizado[]>;
+
+/** Confere e retira só a posição; qualquer outro campo continua na comparação exata. */
+function retirarCantos(codigos: CodigoLocalizado[]): CodigoLido[] {
+  return codigos.map(({ cantos, ...codigo }) => {
+    const ponto = { x: expect.any(Number), y: expect.any(Number) };
+    expect(cantos).toEqual([ponto, ponto, ponto, ponto]);
+    return codigo;
+  });
+}
+
+/** Desenha o quadro de cabeça para baixo. */
+function inverter(quadro: ImageData): ImageData {
+  const pixels = new Uint32Array(quadro.data.slice().buffer).reverse();
+  return { ...quadro, data: new Uint8ClampedArray(pixels.buffer) } as ImageData;
+}
+
+/** Cantos do desenho feito por `desenhar`, sem a margem, na ordem do contorno. */
+function obterCantosDesenho({ width, height }: ImageData, topo = 0): Ponto[] {
+  const [esquerda, direita] = [MARGEM, width - MARGEM];
+  const [acima, abaixo] = [topo + MARGEM, topo + height - MARGEM];
+  return [
+    { x: esquerda, y: acima },
+    { x: direita, y: acima },
+    { x: direita, y: abaixo },
+    { x: esquerda, y: abaixo },
+  ];
+}
+
+/** Maior distância, em pixels e por eixo, entre cada canto e o esperado na mesma ordem. */
+function medirDesvio(cantos: Ponto[], esperados: Ponto[]): number {
+  return Math.max(
+    ...cantos.flatMap(({ x, y }, indice) => [
+      Math.abs(x - esperados[indice].x),
+      Math.abs(y - esperados[indice].y),
+    ]),
+  );
+}
 
 /** Confere todos os pedidos, inclusive os que falharam. */
 function conferirPedidosLocais() {
@@ -141,7 +185,7 @@ afterEach(() => {
 });
 
 test.each(casos)("lê como na API: $nome", async ({ modulos, esperado }) => {
-  expect(await decodificarQuadro(desenhar(modulos))).toEqual(esperado);
+  expect(retirarCantos(await decodificarQuadro(desenhar(modulos)))).toEqual(esperado);
 });
 
 test("lê dois códigos no mesmo quadro", async () => {
@@ -150,15 +194,52 @@ test("lê dois códigos no mesmo quadro", async () => {
   );
 
   expect(codigos).toHaveLength(2);
-  expect(codigos).toEqual(
+  expect(retirarCantos(codigos)).toEqual(
     expect.arrayContaining([...qrCode.esperado, ...ean13.esperado]),
   );
+});
+
+test.each([
+  { ordem: "QR Code acima", acima: qrCode, abaixo: ean13 },
+  { ordem: "EAN-13 acima", acima: ean13, abaixo: qrCode },
+])("cada posição fica sobre o próprio código: $ordem", async ({ acima, abaixo }) => {
+  const quadroAcima = desenhar(acima.modulos);
+  const quadroAbaixo = desenhar(abaixo.modulos);
+
+  const codigos = await decodificarQuadro(empilhar(quadroAcima, quadroAbaixo));
+
+  expect(codigos).toHaveLength(2);
+  for (const [caso, cantosDesenho] of [
+    [acima, obterCantosDesenho(quadroAcima)],
+    [abaixo, obterCantosDesenho(quadroAbaixo, quadroAcima.height)],
+  ] as const) {
+    const codigo = codigos.find(({ texto }) => texto === caso.esperado[0].texto)!;
+    expect(medirDesvio(codigo.cantos, cantosDesenho)).toBeLessThanOrEqual(TOLERANCIA_CANTOS);
+  }
+});
+
+test("a ordem dos cantos acompanha o código de cabeça para baixo", async () => {
+  const quadro = desenhar(qrCode.modulos);
+  const [superiorEsquerdo, superiorDireito, inferiorDireito, inferiorEsquerdo] =
+    obterCantosDesenho(quadro);
+
+  const codigos = await decodificarQuadro(inverter(quadro));
+
+  expect(retirarCantos(codigos)).toEqual(qrCode.esperado);
+  expect(
+    medirDesvio(codigos[0].cantos, [
+      inferiorDireito,
+      inferiorEsquerdo,
+      superiorEsquerdo,
+      superiorDireito,
+    ]),
+  ).toBeLessThanOrEqual(TOLERANCIA_CANTOS);
 });
 
 test("ITF recusado não afeta o outro código do quadro", async () => {
   const quadro = empilhar(desenhar(itfRecusado.modulos), desenhar(ean13.modulos));
 
-  expect(await decodificarQuadro(quadro)).toEqual(ean13.esperado);
+  expect(retirarCantos(await decodificarQuadro(quadro))).toEqual(ean13.esperado);
 });
 
 // Sem o filtro, a biblioteca devolve pedaços do código nos dois quadros, inclusive de 14 dígitos.
@@ -168,7 +249,7 @@ test.each([
 ])("boleto inclinado não devolve pedaços: $situacao", async ({ altura, graus, esperado }) => {
   const quadro = desenharInclinado(itfBoleto.modulos[0], altura, graus);
 
-  expect(await decodificarQuadro(quadro)).toEqual(esperado);
+  expect(retirarCantos(await decodificarQuadro(quadro))).toEqual(esperado);
 });
 
 test("pede o leitor uma só vez, ao próprio app, mesmo com chamadas simultâneas", async () => {
@@ -182,7 +263,7 @@ test("pede o leitor uma só vez, ao próprio app, mesmo com chamadas simultânea
   ]);
   const seguinte = await decodificarQuadro(quadro);
 
-  expect([...simultaneas, seguinte]).toEqual(Array(4).fill(qrCode.esperado));
+  expect([...simultaneas, seguinte].map(retirarCantos)).toEqual(Array(4).fill(qrCode.esperado));
   expect(buscar).toHaveBeenCalledTimes(1);
   conferirPedidosLocais();
 });
@@ -205,7 +286,7 @@ test("falha de carregamento rejeita, e a chamada seguinte funciona", async () =>
   buscar.mockClear();
   buscar.mockImplementation(respostaNormal);
 
-  expect(await decodificarQuadro(quadro)).toEqual(qrCode.esperado);
+  expect(retirarCantos(await decodificarQuadro(quadro))).toEqual(qrCode.esperado);
   expect(buscar).toHaveBeenCalledTimes(1);
   conferirPedidosLocais();
 });
