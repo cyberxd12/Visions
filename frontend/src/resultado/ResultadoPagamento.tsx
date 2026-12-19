@@ -25,7 +25,8 @@ function formatarReais(valor: string): string {
 
 export function ResultadoPix({ dados: { recebedor, cidade, valor } }: { dados: DadosPix }) {
   return (
-    <div className="resultado">
+    // Sem moldura própria, para não aninhar com a do cartão.
+    <div className="detalhes-resultado">
       <ListaCampos
         campos={[
           { rotulo: "Recebedor", valores: [recebedor] },
@@ -44,9 +45,16 @@ export function ResultadoPix({ dados: { recebedor, cidade, valor } }: { dados: D
   );
 }
 
-export function ResultadoBoleto({ dados: { codigo, linha_digitavel } }: { dados: DadosBoleto }) {
+export function ResultadoBoleto({
+  dados: { codigo, linha_digitavel },
+  numero,
+}: {
+  dados: DadosBoleto;
+  /** Número do cartão; distingue boletos com o mesmo vencimento e valor. */
+  numero: number;
+}) {
   return (
-    <div className="resultado">
+    <div className="detalhes-resultado">
       <ListaCampos
         campos={[
           { rotulo: "Código", valores: [codigo] },
@@ -55,8 +63,8 @@ export function ResultadoBoleto({ dados: { codigo, linha_digitavel } }: { dados:
             valores: [linha_digitavel],
             copia: {
               rotulo: "Copiar linha digitável",
-              // Com menos dígitos, parcelas de mesmo valor teriam botões com o mesmo nome.
-              nomeAcessivel: `Copiar linha digitável com final ${linha_digitavel?.slice(-14)}`,
+              // Os 14 últimos dígitos trazem vencimento e valor; o número separa boletos iguais neles.
+              nomeAcessivel: `Copiar linha digitável do código ${numero}, final ${linha_digitavel?.slice(-14)}`,
               avisoSucesso: "Linha digitável copiada.",
             },
           },

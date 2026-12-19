@@ -1,6 +1,7 @@
 import { act, cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
+import type { Leitura } from "../../frontend/src/api/cliente";
 import { App } from "../../frontend/src/App";
 import type { CodigoLido } from "../../frontend/src/camera/decodificador";
 import {
@@ -8,7 +9,7 @@ import {
   LIMITE_CARACTERES_TEXTO,
   type FormatoCodigo,
 } from "../../frontend/src/config";
-import { CartaoResultado } from "../../frontend/src/resultado/CartaoResultado";
+import { CartaoResultado, type Interpretacao } from "../../frontend/src/resultado/CartaoResultado";
 
 type AoLer = (codigos: CodigoLido[]) => void;
 
@@ -22,10 +23,19 @@ vi.mock("../../frontend/src/camera/TelaCamera", () => ({
   },
 }));
 
+// O `App` envia cada código lido; a resposta simulada evita a rede.
+vi.mock("../../frontend/src/api/cliente", async (importarOriginal) => ({
+  ...(await importarOriginal<typeof import("../../frontend/src/api/cliente")>()),
+  enviarTexto: vi.fn(async (codigo: CodigoLido) => [{ ...codigo, tipo: "texto", dados: null }]),
+}));
+
 const COPIADO = "Conteúdo copiado.";
 const NAO_COPIADO = "Não foi possível copiar. Selecione o texto acima e copie.";
 
 const writeText = vi.fn<Clipboard["writeText"]>();
+
+/** Só confirma que nada chega à rede. */
+const buscar = vi.fn<typeof fetch>();
 
 const trocarClipboard = (value: unknown) =>
   Object.defineProperty(navigator, "clipboard", { configurable: true, value });
@@ -33,6 +43,7 @@ const trocarClipboard = (value: unknown) =>
 beforeEach(() => {
   // Sem `globals` no Vitest, a Testing Library não ativa os avisos de `act`.
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("fetch", buscar.mockReset());
   vi.spyOn(console, "error");
   vi.spyOn(window, "open").mockReturnValue(null);
   writeText.mockReset().mockResolvedValue();
@@ -48,6 +59,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   // O jsdom também relata aqui as tentativas de navegação.
   expect(erros).toEqual([]);
+  expect(buscar).not.toHaveBeenCalled();
   expect(aberturas).toEqual([]);
 });
 
@@ -305,6 +317,162 @@ test.each(["concluir", "recusar"] as const)(
     await copia[resposta]();
 
     expect(document.body.textContent).toBe("");
+  },
+);
+
+// Textos próprios de cada estado; um estado não pode mostrar o que é de outro.
+const INTERPRETANDO = "Interpretando o conteúdo…";
+const FALHOU = /Não foi possível interpretar/;
+
+// O texto devolvido difere do lido, para revelar se o cartão trocar um pelo outro.
+const LIDO: CodigoLido = { texto: " lido\u202E <b>pela</b>\r\ncâmera ", formato: "qr_code" };
+const DEVOLVIDO = { texto: "devolvido pela API", formato: "qr_code" } as const;
+const LINHA = "99991234596789012345767890000002100010000015075";
+type Interpretado = Record<"rotulos" | "links" | "botoes", string[]>;
+const SEM_INTERPRETADOS: Interpretado = { rotulos: [], links: [], botoes: ["Copiar código 3"] };
+
+const INTERPRETADOS: [Leitura, Interpretado][] = [
+  [
+    {
+      ...DEVOLVIDO,
+      tipo: "link",
+      dados: {
+        endereco: "https://exemplo.test/a",
+        dominio: "exemplo.test",
+        dominio_punycode: null,
+      },
+    },
+    { rotulos: [], links: ["https://exemplo.test/a"], botoes: [] },
+  ],
+  [
+    { ...DEVOLVIDO, tipo: "wifi", dados: { rede: "Rede A", seguranca: "WPA", senha: "fictícia" } },
+    {
+      rotulos: ["Rede", "Segurança", "Senha"],
+      links: [],
+      botoes: ["Copiar senha da rede Rede A (código 3)"],
+    },
+  ],
+  [
+    {
+      ...DEVOLVIDO,
+      tipo: "contato",
+      dados: { nome: "Pessoa Fictícia", telefones: ["1"], emails: ["a@exemplo.test"] },
+    },
+    { rotulos: ["Nome", "Telefones", "E-mails"], links: [], botoes: [] },
+  ],
+  [
+    { ...DEVOLVIDO, tipo: "pix", dados: { recebedor: "Loja Fictícia", cidade: "Vila", valor: "1" } },
+    { rotulos: ["Recebedor", "Valor", "Cidade"], links: [], botoes: [] },
+  ],
+  [
+    {
+      ...DEVOLVIDO,
+      tipo: "boleto",
+      dados: {
+        codigo: "99991000100000150751234567890123456789000000",
+        linha_digitavel: LINHA,
+      },
+    },
+    {
+      rotulos: ["Código", "Linha digitável"],
+      links: [],
+      botoes: ["Copiar linha digitável do código 3, final 00010000015075"],
+    },
+  ],
+];
+
+const criarCartao = (interpretacao?: Interpretacao) => (
+  <CartaoResultado codigo={LIDO} numero={3} interpretacao={interpretacao} />
+);
+
+const obterDetalhes = () => document.querySelector("details");
+
+const resumirInterpretado = () => ({
+  rotulos: [...document.querySelectorAll("dt")].map((rotulo) => rotulo.textContent),
+  links: [...document.querySelectorAll("a")].map((link) => link.getAttribute("href")),
+  botoes: [...document.querySelectorAll("button")].map((botao) => botao.getAttribute("aria-label")),
+});
+
+/** Fora do `details`, o conteúdo lido fica sempre à vista. */
+function conferirConteudoExposto() {
+  expect(obterDetalhes()).toBeNull();
+  expect(screen.getByRole("heading").textContent).toBe("Código 3: QR Code");
+  expect(obterConteudo(3)).toBeVisible();
+  expect(obterConteudo(3).textContent).toBe(LIDO.texto);
+  expect(resumirInterpretado()).toEqual(SEM_INTERPRETADOS);
+}
+
+async function conferirCopiaDoLido() {
+  await clicarEm(obterBotao(3));
+  expect(writeText.mock.calls).toEqual([[LIDO.texto]]);
+}
+
+test("enquanto interpreta, o cartão mostra o conteúdo lido e o andamento", async () => {
+  render(criarCartao({ estado: "interpretando" }));
+
+  conferirConteudoExposto();
+  expect(screen.getByText(INTERPRETANDO)).toBeVisible();
+  expect(screen.queryByText(FALHOU)).not.toBeInTheDocument();
+  expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  await conferirCopiaDoLido();
+});
+
+test("na falha, texto e formato continuam visíveis, com o aviso", async () => {
+  render(criarCartao({ estado: "falha", mensagem: "Motivo fictício <b>1</b>." }));
+
+  conferirConteudoExposto();
+  expect(screen.getByText(FALHOU)).toBeVisible();
+  expect(screen.getByText(FALHOU).textContent).toBe(
+    "Não foi possível interpretar o conteúdo. Motivo fictício <b>1</b>.",
+  );
+  expect(screen.queryByText(INTERPRETANDO)).not.toBeInTheDocument();
+  expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  await conferirCopiaDoLido();
+});
+
+test("conteúdo do tipo texto fica igual ao cartão sem interpretação", async () => {
+  const { container, rerender } = render(criarCartao());
+  conferirConteudoExposto();
+  expect(container.textContent).not.toMatch(/interpreta/i);
+  const semInterpretacao = container.innerHTML;
+
+  rerender(criarCartao({ estado: "interpretando" }));
+  expect(container.innerHTML).not.toBe(semInterpretacao);
+  rerender(
+    criarCartao({ estado: "concluida", leitura: { ...DEVOLVIDO, tipo: "texto", dados: null } }),
+  );
+
+  expect(container.innerHTML).toBe(semInterpretacao);
+  await conferirCopiaDoLido();
+});
+
+test.each(INTERPRETADOS.map(([leitura, esperado]) => [leitura.tipo, leitura, esperado] as const))(
+  "conteúdo do tipo %s mostra os campos dele e recolhe o original",
+  async (_tipo, leitura, esperado) => {
+    const { container } = render(criarCartao({ estado: "concluida", leitura }));
+
+    expect(screen.getByRole("heading").textContent).toBe("Código 3: QR Code");
+    expect(container.textContent).not.toMatch(/interpreta/i);
+    expect(container.textContent).not.toContain(DEVOLVIDO.texto);
+    const detalhes = obterDetalhes()!;
+    expect(detalhes.open).toBe(false);
+    expect(detalhes.querySelector("summary")!.textContent).toBe("Conteúdo original");
+    const original = detalhes.querySelector(".conteudo-lido")!;
+    expect(original).not.toBeVisible();
+    expect(original.textContent).toBe(LIDO.texto);
+    expect(container.querySelector("b")).toBeNull();
+
+    // Os campos interpretados vêm antes do original, e fora dele.
+    expect(resumirInterpretado()).toEqual({
+      ...esperado,
+      botoes: [...esperado.botoes, "Copiar código 3"],
+    });
+    expect(detalhes.querySelector("dt, a")).toBeNull();
+
+    detalhes.open = true;
+    expect(original).toBeVisible();
+    expect(detalhes).toContainElement(obterBotao(3));
+    await conferirCopiaDoLido();
   },
 );
 

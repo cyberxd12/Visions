@@ -2,6 +2,7 @@ import { act, cleanup, render, screen, within } from "@testing-library/react";
 import { StrictMode } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
+import { enviarTexto } from "../../frontend/src/api/cliente";
 import { App } from "../../frontend/src/App";
 import { decodificarQuadro, type CodigoLido } from "../../frontend/src/camera/decodificador";
 import { TelaCamera } from "../../frontend/src/camera/TelaCamera";
@@ -9,10 +10,20 @@ import { INTERVALO_LEITURA_CAMERA_MS as INTERVALO } from "../../frontend/src/con
 
 vi.mock("../../frontend/src/camera/decodificador", () => ({ decodificarQuadro: vi.fn() }));
 
+// O `App` envia cada código lido; a resposta simulada evita a rede.
+vi.mock("../../frontend/src/api/cliente", async (importarOriginal) => ({
+  ...(await importarOriginal<typeof import("../../frontend/src/api/cliente")>()),
+  enviarTexto: vi.fn(async (codigo: CodigoLido) => [{ ...codigo, tipo: "texto", dados: null }]),
+}));
+
 const QR: CodigoLido = { texto: "código fictício", formato: "qr_code" };
 const EAN: CodigoLido = { texto: "7891234567895", formato: "ean_13" };
 
 const decodificar = vi.mocked(decodificarQuadro);
+const enviar = vi.mocked(enviarTexto);
+
+/** Só confirma que nada chega à rede. */
+const buscar = vi.fn<typeof fetch>();
 const getUserMedia = vi.fn<MediaDevices["getUserMedia"]>();
 const aoLer = vi.fn<(codigos: CodigoLido[]) => void>();
 const aoEnviarImagem = vi.fn<() => void>();
@@ -47,10 +58,12 @@ beforeEach(() => {
   vi.useFakeTimers();
   // Sem `globals` no Vitest, a Testing Library não ativa os avisos de `act`.
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("fetch", buscar.mockReset());
   vi.spyOn(console, "error");
 
   for (const simulada of [getUserMedia, aoLer, aoEnviarImagem, drawImage]) simulada.mockReset();
   getImageData.mockClear();
+  enviar.mockClear();
   decodificar.mockReset().mockResolvedValue([]);
   Object.assign(video, {
     tocando: false,
@@ -94,6 +107,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.useRealTimers();
   expect(erros).toEqual([]);
+  expect(buscar).not.toHaveBeenCalled();
 });
 
 function criarPromessa<T>() {
@@ -676,11 +690,13 @@ test("funciona em StrictMode, com um só pedido e um só laço de leitura", asyn
   await ler(QR);
   expect(decodificar).toHaveBeenCalledTimes(2);
   expect(obterContagem()).toBe("1 código lido.");
+  expect(enviar.mock.calls.map(([codigo]) => codigo)).toEqual([QR]);
 
   await clicar("Ler de novo");
   expect(resumirTela()).toEqual(LENDO);
   await ler(QR, EAN);
   expect(obterContagem()).toBe("2 códigos lidos.");
+  expect(enviar.mock.calls.map(([codigo]) => codigo)).toEqual([QR, QR, EAN]);
   expect(getUserMedia).toHaveBeenCalledTimes(1);
 
   await abrirAba("Imagem");

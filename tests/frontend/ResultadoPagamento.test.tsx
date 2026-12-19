@@ -48,6 +48,11 @@ const PARCELA_2 = {
   codigo: "99999003200000150751234567890123456789000000",
   linha_digitavel: "99991234596789012345767890000002900320000015075",
 };
+// Outro boleto, com o mesmo vencimento e valor da primeira parcela.
+const MESMO_FINAL = {
+  codigo: "99991000100000150759876543210987654321000000",
+  linha_digitavel: "99999876554321098765743210000006100010000015075",
+};
 const CONTA_CONSUMO = {
   codigo: "84670000001435900240200240500024384221010811",
   linha_digitavel: "846700000017435900240209024050002435842210108119",
@@ -69,8 +74,10 @@ const camposBoleto = ({ codigo, linha_digitavel }: DadosBoleto) => [
   ...(linha_digitavel === null ? [] : [["Linha digitável", linha_digitavel]]),
 ];
 
-const obterBotao = (linha: string) =>
-  screen.getByRole("button", { name: `${ROTULO_BOTAO} com final ${linha.slice(-14)}` });
+const obterBotao = (linha: string, numero = 1) =>
+  screen.getByRole("button", {
+    name: `${ROTULO_BOTAO} do código ${numero}, final ${linha.slice(-14)}`,
+  });
 const obterExplicacoes = () => screen.queryAllByText(/não passou na validação/);
 
 /** O `userEvent` troca `navigator.clipboard` pelo simulador dele. */
@@ -148,7 +155,7 @@ test.each([
   ["boleto bancário", 47, PARCELA_1],
   ["conta de consumo", 48, CONTA_CONSUMO],
 ])("%s copia só os %i dígitos da linha, e só com clique", async (_nome, tamanho, dados) => {
-  render(<ResultadoBoleto dados={dados} />);
+  render(<ResultadoBoleto dados={dados} numero={1} />);
   expect(dados.linha_digitavel).toHaveLength(tamanho);
   expect(lerCampos()).toEqual(camposBoleto(dados));
   expect(obterExplicacoes()).toHaveLength(0);
@@ -170,7 +177,7 @@ test.each([
   ["falta de clipboard", NAO_COPIADA, () => void trocarClipboard(undefined)],
 ])("%s ao copiar a linha é avisado", async (_nome, aviso, preparar) => {
   preparar();
-  const { container } = render(<ResultadoBoleto dados={PARCELA_1} />);
+  const { container } = render(<ResultadoBoleto dados={PARCELA_1} numero={1} />);
   const regiao = container.querySelector("[aria-live=polite]");
   expect(regiao).toBeEmptyDOMElement();
 
@@ -179,22 +186,28 @@ test.each([
   expect(regiao!.textContent).toBe(aviso);
 });
 
-test("com duas parcelas de mesmo valor, cada botão copia a própria linha", async () => {
+test.each([
+  ["de vencimentos diferentes", PARCELA_2, false],
+  ["com o mesmo final", MESMO_FINAL, true],
+])("com dois boletos %s, cada botão copia a própria linha", async (_nome, outro, finalIgual) => {
+  const [linha1, linha2] = [PARCELA_1.linha_digitavel, outro.linha_digitavel];
+  expect(linha1.slice(-14) === linha2.slice(-14)).toBe(finalIgual);
   render(
     <>
-      <ResultadoBoleto dados={PARCELA_1} />
-      <ResultadoBoleto dados={PARCELA_2} />
+      <ResultadoBoleto dados={PARCELA_1} numero={1} />
+      <ResultadoBoleto dados={outro} numero={2} />
     </>,
   );
 
-  await clicarEm(obterBotao(PARCELA_2.linha_digitavel));
-  await clicarEm(obterBotao(PARCELA_1.linha_digitavel));
+  // `getByRole` falharia se os dois botões tivessem o mesmo nome.
+  await clicarEm(obterBotao(linha2, 2));
+  await clicarEm(obterBotao(linha1, 1));
 
-  expect(writeText.mock.calls).toEqual([[PARCELA_2.linha_digitavel], [PARCELA_1.linha_digitavel]]);
+  expect(writeText.mock.calls).toEqual([[linha2], [linha1]]);
 });
 
 test("boleto sem linha mostra o código e explica a ausência, sem botão", () => {
-  const { container } = render(<ResultadoBoleto dados={SEM_LINHA} />);
+  const { container } = render(<ResultadoBoleto dados={SEM_LINHA} numero={1} />);
 
   expect(lerCampos()).toEqual([["Código", SEM_LINHA.codigo]]);
   expect(obterExplicacoes()).toHaveLength(1);
@@ -203,15 +216,15 @@ test("boleto sem linha mostra o código e explica a ausência, sem botão", () =
 });
 
 test("outros dados de boleto substituem valores, explicação e botão", async () => {
-  const { rerender } = render(<ResultadoBoleto dados={PARCELA_1} />);
+  const { rerender } = render(<ResultadoBoleto dados={PARCELA_1} numero={1} />);
 
-  rerender(<ResultadoBoleto dados={SEM_LINHA} />);
+  rerender(<ResultadoBoleto dados={SEM_LINHA} numero={1} />);
   expect(lerCampos()).toEqual(camposBoleto(SEM_LINHA));
   expect(obterExplicacoes()).toHaveLength(1);
   expect(screen.queryByRole("button")).not.toBeInTheDocument();
 
   for (const dados of [PARCELA_2, CONTA_CONSUMO]) {
-    rerender(<ResultadoBoleto dados={dados} />);
+    rerender(<ResultadoBoleto dados={dados} numero={1} />);
     expect(lerCampos()).toEqual(camposBoleto(dados));
     expect(obterExplicacoes()).toHaveLength(0);
     const botao = obterBotao(dados.linha_digitavel);

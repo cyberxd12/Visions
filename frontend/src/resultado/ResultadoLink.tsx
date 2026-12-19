@@ -1,4 +1,5 @@
 import { useId } from "react";
+import { ExplicacaoOcultos, marcarOcultos } from "./TextoLido";
 
 /** Link interpretado pela API, com os nomes do JSON. */
 export type DadosLink = {
@@ -27,9 +28,12 @@ function obterUrlSegura({ endereco, dominio, dominio_punycode }: DadosLink): URL
 export function ResultadoLink({ dados }: Props) {
   const idDestino = useId();
   const url = obterUrlSegura(dados);
+  // O core deixa passar alguns invisíveis no caminho; a marca os torna visíveis sem alterar o link.
+  const { partes, temOcultos } = marcarOcultos(dados.endereco);
 
   return (
-    <div className="resultado">
+    // Sem moldura própria: aparece dentro do cartão do código.
+    <div className="detalhes-resultado">
       <p id={idDestino}>
         Site de destino:{" "}
         <strong className="dominio" dir="ltr">
@@ -44,8 +48,9 @@ export function ResultadoLink({ dados }: Props) {
 
       {/* Recebe foco para que um endereço longo possa ser rolado pelo teclado. */}
       <div className="conteudo-lido" role="group" aria-label="Endereço completo" tabIndex={0}>
-        <bdi dir="ltr">{dados.endereco}</bdi>
+        <bdi dir="ltr">{partes}</bdi>
       </div>
+      {temOcultos && <ExplicacaoOcultos />}
 
       {url?.protocol === "http:" && (
         <p className="aviso">Conexão sem criptografia: não informe senhas nem dados pessoais.</p>

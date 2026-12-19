@@ -35,7 +35,8 @@ export function ListaCampos({ campos }: { campos: Campo[] }) {
     .filter(({ valores }) => valores.length > 0);
 
   return (
-    <div className="resultado">
+    // Sem moldura própria: aparece dentro do cartão do código.
+    <div className="detalhes-resultado">
       <dl className="lista-campos">
         {preenchidos.map(({ rotulo, valores, copia }) => (
           <div key={rotulo}>
@@ -56,7 +57,14 @@ export function ListaCampos({ campos }: { campos: Campo[] }) {
   );
 }
 
-export function ResultadoWifi({ dados: { rede, seguranca, senha } }: { dados: DadosWifi }) {
+export function ResultadoWifi({
+  dados: { rede, seguranca, senha },
+  numero,
+}: {
+  dados: DadosWifi;
+  /** Número do cartão; distingue os botões de dois códigos da mesma rede. */
+  numero: number;
+}) {
   return (
     <ListaCampos
       campos={[
@@ -67,8 +75,8 @@ export function ResultadoWifi({ dados: { rede, seguranca, senha } }: { dados: Da
           valores: [senha],
           copia: {
             rotulo: "Copiar senha",
-            // A rede distingue os botões quando há mais de um Wi-Fi na tela.
-            nomeAcessivel: `Copiar senha da rede ${rede}`,
+            // A rede e o número distinguem os botões, mesmo com dois códigos da mesma rede.
+            nomeAcessivel: `Copiar senha da rede ${rede} (código ${numero})`,
             avisoSucesso: "Senha copiada.",
           },
         },

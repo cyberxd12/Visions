@@ -43,6 +43,12 @@ const montar = (...campos: Parameters<typeof criarDados>) =>
   render(<ResultadoLink dados={criarDados(...campos)} />);
 
 const obterCaixa = () => screen.getByRole("group", { name: "Endereço completo" });
+const lerMarcas = () =>
+  [...obterCaixa().querySelectorAll<HTMLElement>(".caractere-oculto")].map((marca) => [
+    marca.dataset.codigo,
+    marca.textContent,
+  ]);
+const obterExplicacoes = () => screen.queryAllByText(/caracteres invisíveis/);
 const obterDominio = () => screen.getByRole("strong");
 
 function conferirLink({ endereco, dominio }: DadosLink) {
@@ -91,6 +97,8 @@ test.each<[string, string, string, (string | null)?]>([
   expect(obterDominio().textContent).toBe(dominio);
   expect(obterCaixa().textContent).toBe(endereco);
   expect(screen.queryAllByText(AVISO_HTTP)).toHaveLength(/^http:/i.test(endereco) ? 1 : 0);
+  expect(lerMarcas()).toEqual([]);
+  expect(obterExplicacoes()).toHaveLength(0);
   if (punycode) {
     expect(screen.getByText(/punycode/).textContent).toBe(`Forma técnica (punycode): ${punycode}`);
   } else {
@@ -147,6 +155,35 @@ test.each<[string, string, string, (string | null)?]>([
   conferirRecusa(criarDados(endereco, dominio));
   // Mostra o domínio da API, sem trocá-lo pelo do endereço.
   expect(obterDominio().textContent).toBe(dominio);
+});
+
+test.each([
+  ["U+034F", "\u034F", "%CD%8F"],
+  ["U+3164", "\u3164", "%E3%85%A4"],
+  ["U+FE0F", "\uFE0F", "%EF%B8%8F"],
+  ["U+202E", "\u202E", "%E2%80%AE"],
+])("%s no endereço é marcado e explicado, sem alterar o link", (codigo, caractere, codificado) => {
+  const endereco = `https://exemplo.test/a${caractere}b?c=${caractere}`;
+  montar(endereco);
+
+  expect(lerMarcas()).toEqual(Array(2).fill([codigo, caractere]));
+  expect(obterExplicacoes()).toHaveLength(1);
+  expect(obterCaixa()).not.toContainElement(obterExplicacoes()[0]);
+  expect(obterCaixa().textContent).toBe(endereco);
+  conferirLink(criarDados(endereco));
+  expect(screen.getByRole("link")).toHaveAttribute(
+    "href",
+    `https://exemplo.test/a${codificado}b?c=${codificado}`,
+  );
+});
+
+test("caractere oculto também é marcado em endereço que não pode ser aberto", () => {
+  const endereco = "javascript://exemplo.test/a\u3164b";
+  montar(endereco);
+
+  expect(lerMarcas()).toEqual([["U+3164", "\u3164"]]);
+  expect(obterExplicacoes()).toHaveLength(1);
+  conferirRecusa(criarDados(endereco));
 });
 
 const HTML = `<img src="x" onerror="window.open()"><b>a</b>&amp;`;

@@ -1,8 +1,81 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { expect, test } from "vitest";
+import { StrictMode } from "react";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
+import { enviarImagem, enviarTexto, ErroApi, type Leitura } from "../../frontend/src/api/cliente";
 import { App } from "../../frontend/src/App";
+import type { CodigoLido } from "../../frontend/src/camera/decodificador";
+
+type AoLer = (codigos: CodigoLido[]) => void;
+
+/** Guarda o `aoLer` recebido do `App`, para entregar leituras sem simular a câmera. */
+const camera = vi.hoisted(() => ({ aoLer: undefined as AoLer | undefined }));
+
+// A tela continua a original, porque os testes das abas dependem do conteúdo dela.
+vi.mock("../../frontend/src/camera/TelaCamera", async (importarOriginal) => {
+  const { TelaCamera } =
+    await importarOriginal<typeof import("../../frontend/src/camera/TelaCamera")>();
+  return {
+    TelaCamera: (props: Parameters<typeof TelaCamera>[0]) => {
+      camera.aoLer = props.aoLer;
+      return <TelaCamera {...props} />;
+    },
+  };
+});
+
+// Mantém o `ErroApi` original, que o `App` reconhece com `instanceof`.
+vi.mock("../../frontend/src/api/cliente", async (importarOriginal) => ({
+  ...(await importarOriginal<typeof import("../../frontend/src/api/cliente")>()),
+  enviarTexto: vi.fn(),
+  enviarImagem: vi.fn(),
+}));
+
+type Envio = {
+  codigo: CodigoLido;
+  sinal: AbortSignal;
+  responder: (leituras: Leitura[]) => Promise<void>;
+  falhar: (falha: unknown) => Promise<void>;
+};
+
+/** Envios feitos, na ordem; cada um espera até o teste responder, mesmo se for cancelado. */
+let envios: Envio[];
+
+const buscar = vi.fn<typeof fetch>();
+const METODOS_CONSOLE = ["debug", "error", "info", "log", "warn"] as const;
+
+beforeEach(() => {
+  // Sem `globals` no Vitest, a Testing Library não ativa os avisos de `act`.
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("fetch", buscar.mockReset());
+  for (const metodo of METODOS_CONSOLE) vi.spyOn(console, metodo);
+
+  envios = [];
+  vi.mocked(enviarImagem).mockReset();
+  vi.mocked(enviarTexto)
+    .mockReset()
+    .mockImplementation(
+      (codigo, sinal) =>
+        new Promise((resolve, reject) => {
+          envios.push({
+            codigo,
+            sinal: sinal!,
+            responder: (leituras) => act(async () => resolve(leituras)),
+            falhar: (falha) => act(async () => reject(falha)),
+          });
+        }),
+    );
+});
+
+afterEach(() => {
+  cleanup();
+  const registros = METODOS_CONSOLE.flatMap((metodo) => vi.mocked(console[metodo]).mock.calls);
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  expect(registros).toEqual([]);
+  expect(buscar).not.toHaveBeenCalled();
+  expect(enviarImagem).not.toHaveBeenCalled();
+});
 
 type NomeAba = "Câmera" | "Imagem";
 
@@ -115,4 +188,228 @@ test("informa na região de resultados que nada foi lido", () => {
 
   const resultados = screen.getByRole("region", { name: "Resultados" });
   expect(within(resultados).getByRole("status")).toHaveTextContent(/^Nenhum código lido ainda\.$/);
+});
+
+const LINK: CodigoLido = { texto: "https://exemplo.test/a", formato: "qr_code" };
+const WIFI: CodigoLido = { texto: "WIFI:S:Rede A;;", formato: "qr_code" };
+const EAN: CodigoLido = { texto: "7891234567895", formato: "ean_13" };
+
+const LEITURA_LINK: Leitura = {
+  ...LINK,
+  tipo: "link",
+  dados: { endereco: LINK.texto, dominio: "exemplo.test", dominio_punycode: null },
+};
+const LEITURA_WIFI: Leitura = {
+  ...WIFI,
+  tipo: "wifi",
+  dados: { rede: "Rede A", seguranca: null, senha: null },
+};
+const LEITURA_EAN: Leitura = { ...EAN, tipo: "texto", dados: null };
+
+const AVISO_FALHA = "Não foi possível interpretar o conteúdo.";
+const FALHA_GENERICA = `${AVISO_FALHA} Tente ler o código de novo.`;
+const DETALHE = "detalhe técnico fictício";
+
+const entregar = (...codigos: CodigoLido[]) => act(async () => camera.aoLer!(codigos));
+
+const obterResultados = () => within(screen.getByRole("region", { name: "Resultados" }));
+
+/** Resume o estado de cada cartão, na ordem da tela. */
+const lerCartoes = () =>
+  obterResultados()
+    .queryAllByRole("article")
+    .map((cartao) => {
+      const estados = [
+        /Interpretando/.test(cartao.textContent!) && "interpretando",
+        cartao.querySelector("a") && "link",
+        [...cartao.querySelectorAll("dt")].some((dt) => dt.textContent === "Rede") && "wifi",
+        // A falha aparece com a mensagem inteira.
+        ...[...cartao.querySelectorAll(".aviso")].map((aviso) => aviso.textContent),
+      ].filter(Boolean);
+      // O conteúdo lido é a última caixa; a primeira pode ser o endereço do link.
+      const original = [...cartao.querySelectorAll(".conteudo-lido")].at(-1)!;
+      return [original.textContent, ...estados];
+    });
+
+test.each([
+  ["direto", undefined],
+  ["em StrictMode", StrictMode],
+])("cada código lido é enviado uma só vez, sem esperar os outros (%s)", async (_nome, wrapper) => {
+  render(<App />, { wrapper });
+  expect(envios).toEqual([]);
+
+  await entregar(LINK, WIFI, EAN);
+  // Nenhum foi respondido ainda, e o envio leva só o texto e o formato.
+  expect(envios.map(({ codigo }) => codigo)).toEqual([LINK, WIFI, EAN]);
+  expect(envios.map(({ sinal }) => sinal.aborted)).toEqual([false, false, false]);
+  expect(lerCartoes()).toEqual([LINK, WIFI, EAN].map(({ texto }) => [texto, "interpretando"]));
+
+  await envios[0].responder([LEITURA_LINK]);
+  await envios[1].falhar(new ErroApi("servidor"));
+  await envios[2].responder([LEITURA_EAN]);
+  expect(envios).toHaveLength(3);
+});
+
+test("respostas fora de ordem caem no cartão certo, e uma falha não afeta os outros", async () => {
+  render(<App />);
+  await entregar(LINK, WIFI, EAN, WIFI);
+  const falha = new ErroApi("sem_conexao");
+
+  await envios[3].responder([LEITURA_WIFI]);
+  expect(lerCartoes()).toEqual([
+    [LINK.texto, "interpretando"],
+    [WIFI.texto, "interpretando"],
+    [EAN.texto, "interpretando"],
+    [WIFI.texto, "wifi"],
+  ]);
+
+  await envios[1].falhar(falha);
+  expect(lerCartoes()).toEqual([
+    [LINK.texto, "interpretando"],
+    [WIFI.texto, `${AVISO_FALHA} ${falha.message}`],
+    [EAN.texto, "interpretando"],
+    [WIFI.texto, "wifi"],
+  ]);
+
+  await envios[2].responder([LEITURA_EAN]);
+  await envios[0].responder([LEITURA_LINK]);
+  expect(lerCartoes()).toEqual([
+    [LINK.texto, "link"],
+    [WIFI.texto, `${AVISO_FALHA} ${falha.message}`],
+    [EAN.texto],
+    [WIFI.texto, "wifi"],
+  ]);
+});
+
+// O `afterEach` confere que nenhum destes casos usa o `console`.
+test.each<[string, (envio: Envio) => Promise<void>, string]>([
+  [
+    "ErroApi",
+    (envio) => envio.falhar(new ErroApi("tempo_esgotado")),
+    `${AVISO_FALHA} ${new ErroApi("tempo_esgotado").message}`,
+  ],
+  [
+    "ErroApi com mensagem própria",
+    (envio) => envio.falhar(new ErroApi("servidor", "Mensagem fictícia.")),
+    `${AVISO_FALHA} Mensagem fictícia.`,
+  ],
+  ["erro desconhecido", (envio) => envio.falhar(new TypeError(DETALHE)), FALHA_GENERICA],
+  ["rejeição sem Error", (envio) => envio.falhar(DETALHE), FALHA_GENERICA],
+  ["lista vazia", (envio) => envio.responder([]), FALHA_GENERICA],
+])("%s mostra a mensagem certa, sem detalhes técnicos", async (_nome, concluir, aviso) => {
+  render(<App />);
+  await entregar(EAN);
+
+  await concluir(envios[0]);
+
+  expect(lerCartoes()).toEqual([[EAN.texto, aviso]]);
+  expect(document.documentElement.outerHTML).not.toMatch(
+    new RegExp(`${DETALHE}|TypeError|ErroApi|tempo_esgotado`),
+  );
+});
+
+const RESPOSTAS_ATRASADAS: [string, (envio: Envio) => Promise<void>][] = [
+  ["sucesso", (envio) => envio.responder([LEITURA_LINK])],
+  ["ErroApi", (envio) => envio.falhar(new ErroApi("servidor"))],
+  // É assim que o cliente rejeita quando o sinal é abortado.
+  ["motivo do cancelamento", (envio) => envio.falhar(envio.sinal.reason)],
+];
+
+test.each(RESPOSTAS_ATRASADAS)(
+  "nova leitura cancela a anterior, e a resposta antiga é ignorada: %s",
+  async (_nome, concluir) => {
+    render(<App />);
+    await entregar(LINK, WIFI);
+    const [antigo, outroAntigo] = envios;
+
+    await entregar(EAN, WIFI);
+    expect(envios.map(({ sinal }) => sinal.aborted)).toEqual([true, true, false, false]);
+
+    const antes = document.body.innerHTML;
+    await concluir(antigo);
+    expect(document.body.innerHTML).toBe(antes);
+
+    // A leitura atual continua valendo, e não é desfeita por outra resposta antiga.
+    await envios[2].responder([LEITURA_EAN]);
+    await envios[3].responder([LEITURA_WIFI]);
+    await concluir(outroAntigo);
+    expect(lerCartoes()).toEqual([[EAN.texto], [WIFI.texto, "wifi"]]);
+  },
+);
+
+test.each(RESPOSTAS_ATRASADAS)(
+  "lista vazia cancela a leitura anterior, e a resposta antiga é ignorada: %s",
+  async (_nome, concluir) => {
+    render(<App />);
+    await entregar(LINK);
+
+    await entregar();
+    expect(envios).toHaveLength(1);
+    expect(envios[0].sinal.aborted).toBe(true);
+
+    await concluir(envios[0]);
+    expect(lerCartoes()).toEqual([]);
+    expect(obterResultados().getByRole("status").textContent).toBe("Nenhum código lido ainda.");
+  },
+);
+
+test.each(RESPOSTAS_ATRASADAS)("desmontar cancela os envios: %s", async (_nome, concluir) => {
+  const { unmount } = render(<App />);
+  await entregar(LINK, WIFI);
+
+  unmount();
+  expect(envios.map(({ sinal }) => sinal.aborted)).toEqual([true, true]);
+
+  await concluir(envios[0]);
+  expect(document.body.textContent).toBe("");
+});
+
+test("trocar de aba não cancela o envio, e a resposta aparece", async () => {
+  const usuario = userEvent.setup();
+  render(<App />);
+  await entregar(LINK, WIFI);
+
+  await usuario.click(obterAba("Imagem"));
+  expect(envios.map(({ sinal }) => sinal.aborted)).toEqual([false, false]);
+  await envios[0].responder([LEITURA_LINK]);
+  expect(lerCartoes()).toEqual([
+    [LINK.texto, "link"],
+    [WIFI.texto, "interpretando"],
+  ]);
+
+  await usuario.click(obterAba("Câmera"));
+  expect(envios.map(({ sinal }) => sinal.aborted)).toEqual([false, false]);
+  await envios[1].responder([LEITURA_WIFI]);
+  expect(lerCartoes()).toEqual([
+    [LINK.texto, "link"],
+    [WIFI.texto, "wifi"],
+  ]);
+  expect(envios).toHaveLength(2);
+});
+
+test("o status só tem a contagem, antes e depois das respostas", async () => {
+  render(<App />);
+  const status = obterResultados().getByRole("status");
+  await entregar(LINK, WIFI, EAN);
+
+  const conferir = () => {
+    // `getByRole` também falha se houver mais de um `status` na região.
+    expect(obterResultados().getByRole("status")).toBe(status);
+    expect(status.textContent).toBe("3 códigos lidos.");
+    // Nenhuma outra região anunciada pode receber o resultado.
+    for (const cartao of obterResultados().getAllByRole("article")) {
+      expect(cartao.closest("[aria-live], [role=status], [role=alert]")).toBeNull();
+      for (const regiao of cartao.querySelectorAll("[aria-live], [role=alert]")) {
+        expect(regiao).toBeEmptyDOMElement();
+      }
+    }
+  };
+
+  conferir();
+  await envios[0].responder([LEITURA_LINK]);
+  conferir();
+  await envios[1].falhar(new ErroApi("servidor"));
+  conferir();
+  await envios[2].responder([LEITURA_EAN]);
+  conferir();
 });

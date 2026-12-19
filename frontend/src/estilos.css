@@ -239,6 +239,45 @@ a.botao {
   gap: var(--espaco-p);
 }
 
+/* Partes internas do cartão: só organizam o espaço, sem borda nem fundo, para não criar moldura dupla. */
+.detalhes-resultado {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--espaco-p);
+}
+
+.conteudo-original > summary {
+  display: flex;
+  align-items: center;
+  min-height: var(--altura-toque);
+  padding: 0 var(--espaco-p);
+  border: 1px solid var(--cor-borda);
+  border-radius: var(--raio);
+  color: var(--cor-texto);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+/* Com `display: flex`, o triângulo nativo some; o texto alternativo vazio evita que seja lido. */
+.conteudo-original > summary::before {
+  content: "▸";
+  content: "▸" / "";
+  margin-right: var(--espaco-p);
+}
+
+.conteudo-original[open] > summary::before {
+  content: "▾";
+  content: "▾" / "";
+}
+
+.conteudo-original > summary::-webkit-details-marker {
+  display: none;
+}
+
+.conteudo-original[open] > summary {
+  margin-bottom: var(--espaco-p);
+}
+
 .conteudo-lido {
   /* Um texto longo rola aqui dentro, para não afastar os botões e os outros cartões. */
   max-height: min(16rem, 50vh);

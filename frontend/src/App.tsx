@@ -1,9 +1,10 @@
-import { useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 
+import { enviarTexto, ErroApi } from "./api/cliente";
 import type { CodigoLido } from "./camera/decodificador";
 import { TelaCamera } from "./camera/TelaCamera";
 import { TelaImagem } from "./imagem/TelaImagem";
-import { CartaoResultado } from "./resultado/CartaoResultado";
+import { CartaoResultado, type Interpretacao } from "./resultado/CartaoResultado";
 
 const ABAS = [
   { id: "camera", nome: "Câmera" },
@@ -12,21 +13,67 @@ const ABAS = [
 
 type IdAba = (typeof ABAS)[number]["id"];
 
+type Resultado = { codigo: CodigoLido; interpretacao: Interpretacao };
+
+const MENSAGEM_FALHA_GENERICA = "Tente ler o código de novo.";
+
 function descreverQuantidade(quantidade: number) {
   if (quantidade === 0) return "Nenhum código lido ainda.";
   return quantidade === 1 ? "1 código lido." : `${quantidade} códigos lidos.`;
 }
 
+/** Nunca rejeita: toda falha vira uma mensagem para o cartão. */
+async function interpretar(codigo: CodigoLido, sinal: AbortSignal): Promise<Interpretacao> {
+  try {
+    const [leitura] = await enviarTexto(codigo, sinal);
+    if (leitura) return { estado: "concluida", leitura };
+  } catch (erro) {
+    if (erro instanceof ErroApi) return { estado: "falha", mensagem: erro.message };
+    // O erro original é descartado porque poderia citar o conteúdo lido, que é privado.
+  }
+  return { estado: "falha", mensagem: MENSAGEM_FALHA_GENERICA };
+}
+
 export function App() {
   const [abaSelecionada, setAbaSelecionada] = useState<IdAba>("camera");
   // Fica aqui, e não na tela da câmera, para sobreviver à troca de aba.
-  const [{ leitura, codigos }, setResultado] = useState({
+  const [{ leitura, resultados }, setLeituraAtual] = useState({
     leitura: 0,
-    codigos: [] as CodigoLido[],
+    resultados: [] as Resultado[],
   });
 
-  function guardarCodigos(codigos: CodigoLido[]) {
-    setResultado((anterior) => ({ leitura: anterior.leitura + 1, codigos }));
+  const refEnvios = useRef<AbortController | null>(null);
+
+  useEffect(() => () => refEnvios.current?.abort(), []);
+
+  /** Uma lista vazia indica que uma nova leitura começou. */
+  function receberCodigos(codigos: CodigoLido[]) {
+    refEnvios.current?.abort();
+    const envios = new AbortController();
+    refEnvios.current = envios;
+
+    setLeituraAtual((anterior) => ({
+      leitura: anterior.leitura + 1,
+      resultados: codigos.map((codigo) => ({
+        codigo,
+        interpretacao: { estado: "interpretando" },
+      })),
+    }));
+    codigos.forEach((codigo, indice) => void atualizarCartao(codigo, indice, envios.signal));
+  }
+
+  async function atualizarCartao(codigo: CodigoLido, indice: number, sinal: AbortSignal) {
+    const interpretacao = await interpretar(codigo, sinal);
+    // Uma resposta antiga não pode alterar a leitura atual.
+    if (sinal.aborted) return;
+
+    // Mantém `leitura`, para não recriar os cartões.
+    setLeituraAtual((atual) => ({
+      ...atual,
+      resultados: atual.resultados.map((resultado, posicao) =>
+        posicao === indice ? { ...resultado, interpretacao } : resultado,
+      ),
+    }));
   }
 
   function irParaAba(id: IdAba) {
@@ -96,7 +143,7 @@ export function App() {
           {/* O conteúdo inativo é desmontado, para que a câmera pare ao trocar de aba. */}
           {id === abaSelecionada &&
             (id === "camera" ? (
-              <TelaCamera aoLer={guardarCodigos} aoEnviarImagem={() => irParaAba("imagem")} />
+              <TelaCamera aoLer={receberCodigos} aoEnviarImagem={() => irParaAba("imagem")} />
             ) : (
               <TelaImagem />
             ))}
@@ -106,14 +153,18 @@ export function App() {
       <section className="cartao" aria-labelledby="titulo-resultados">
         <h2 id="titulo-resultados">Resultados</h2>
         {/* Só esta mensagem curta é anunciada pelos leitores de tela. */}
-        <p role="status">{descreverQuantidade(codigos.length)}</p>
-        {codigos.length > 0 && (
+        <p role="status">{descreverQuantidade(resultados.length)}</p>
+        {resultados.length > 0 && (
           // A chave recria os cartões a cada leitura, para não herdarem o aviso de cópia anterior.
           // O Safari ignora listas sem marcadores; `role` mantém a semântica.
           <ul key={leitura} role="list" className="lista-resultados">
-            {codigos.map((codigo, indice) => (
+            {resultados.map(({ codigo, interpretacao }, indice) => (
               <li key={indice}>
-                <CartaoResultado codigo={codigo} numero={indice + 1} />
+                <CartaoResultado
+                  codigo={codigo}
+                  numero={indice + 1}
+                  interpretacao={interpretacao}
+                />
               </li>
             ))}
           </ul>

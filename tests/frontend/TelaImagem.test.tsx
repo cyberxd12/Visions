@@ -18,7 +18,16 @@ vi.mock("../../frontend/src/camera/TelaCamera", () => ({
   ),
 }));
 
+// O `App` envia cada código lido; a resposta simulada evita a rede.
+vi.mock("../../frontend/src/api/cliente", async (importarOriginal) => ({
+  ...(await importarOriginal<typeof import("../../frontend/src/api/cliente")>()),
+  enviarTexto: vi.fn(async (codigo: CodigoLido) => [{ ...codigo, tipo: "texto", dados: null }]),
+}));
+
 const reduzir = vi.mocked(reduzirImagem);
+
+/** Só confirma que nada chega à rede. */
+const buscar = vi.fn<typeof fetch>();
 
 const NOME_ARQUIVO = "foto-ficticia";
 const DETALHE = "detalhe técnico fictício";
@@ -34,6 +43,7 @@ beforeEach(() => {
   vi.stubGlobal("jest", { advanceTimersByTime: (ms: number) => vi.advanceTimersByTime(ms) });
   // Sem `globals` no Vitest, a Testing Library não ativa os avisos de `act`.
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("fetch", buscar.mockReset());
   vi.spyOn(console, "error");
 
   quadros = [];
@@ -64,6 +74,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.useRealTimers();
   expect(erros).toEqual([]);
+  expect(buscar).not.toHaveBeenCalled();
   expect([...urls.keys()]).toEqual([]);
 });
 

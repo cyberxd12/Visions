@@ -47,7 +47,7 @@ const CONTATO: DadosContato = {
 };
 
 const montarWifi = (dados: Partial<DadosWifi> = {}) =>
-  render(<ResultadoWifi dados={{ ...WIFI, ...dados }} />);
+  render(<ResultadoWifi dados={{ ...WIFI, ...dados }} numero={1} />);
 const montarContato = (dados: Partial<DadosContato> = {}) =>
   render(<ResultadoContato dados={{ ...CONTATO, ...dados }} />);
 
@@ -67,8 +67,8 @@ const lerCampos = (raiz: ParentNode = document) =>
     ];
   });
 
-const obterBotao = (rede = WIFI.rede) =>
-  screen.getByRole("button", { name: `Copiar senha da rede ${rede}` });
+const obterBotao = (rede = WIFI.rede, numero = 1) =>
+  screen.getByRole("button", { name: `Copiar senha da rede ${rede} (código ${numero})` });
 const obterNotas = () => screen.queryAllByText(/caracteres invisíveis/);
 
 function obterRegiaoAviso(raiz: ParentNode = document) {
@@ -133,20 +133,26 @@ test.each([
   expect(screen.queryByRole("status")).not.toBeInTheDocument();
 });
 
-test("com dois Wi-Fi, cada botão copia a própria senha e avisa só no seu", async () => {
+test.each([
+  ["de redes diferentes", "Rede A", "Rede B"],
+  ["da mesma rede", "Rede A", "Rede A"],
+])("com dois Wi-Fi %s, cada botão copia a própria senha e avisa só no seu", async (_nome, redeA, redeB) => {
   const redes = [
-    { ...WIFI, rede: "Rede A", senha: "senha-a" },
-    { ...WIFI, rede: "Rede B", senha: "senha-b" },
+    { ...WIFI, rede: redeA, senha: "senha-a" },
+    { ...WIFI, rede: redeB, senha: "senha-b" },
   ];
-  const [a, b] = redes.map((dados) => render(<ResultadoWifi dados={dados} />).container);
+  const [a, b] = redes.map(
+    (dados, indice) => render(<ResultadoWifi dados={dados} numero={indice + 1} />).container,
+  );
 
-  await clicarEm(obterBotao("Rede B"));
+  // `getByRole` falharia se os dois botões tivessem o mesmo nome.
+  await clicarEm(obterBotao(redeB, 2));
   expect(writeText.mock.calls).toEqual([["senha-b"]]);
   expect(obterRegiaoAviso(a)).toBeEmptyDOMElement();
   expect(obterRegiaoAviso(b).textContent).toBe(COPIADA);
 
   writeText.mockRejectedValueOnce(new Error("simulada"));
-  await clicarEm(obterBotao("Rede A"));
+  await clicarEm(obterBotao(redeA, 1));
   expect(writeText.mock.calls).toEqual([["senha-b"], ["senha-a"]]);
   expect(obterRegiaoAviso(a).textContent).toBe(NAO_COPIADA);
   expect(obterRegiaoAviso(b).textContent).toBe(COPIADA);
@@ -174,7 +180,10 @@ test("HTML e espaços em qualquer campo são mostrados como texto exato", () => 
   const texto = (numero: number) => `  ${HTML}  ${numero} `;
   const { container } = render(
     <>
-      <ResultadoWifi dados={{ rede: texto(1), seguranca: texto(2), senha: texto(3) }} />
+      <ResultadoWifi
+        dados={{ rede: texto(1), seguranca: texto(2), senha: texto(3) }}
+        numero={1}
+      />
       <ResultadoContato
         dados={{ nome: texto(4), telefones: [texto(5), texto(6)], emails: [texto(7)] }}
       />
@@ -251,16 +260,18 @@ test("outros dados de Wi-Fi substituem os anteriores, também na cópia", async 
   const { rerender } = montarWifi({ rede: OCULTO });
   expect(obterNotas()).toHaveLength(1);
 
-  rerender(<ResultadoWifi dados={{ rede: "Nova", seguranca: null, senha: "nova-senha" }} />);
+  rerender(
+    <ResultadoWifi dados={{ rede: "Nova", seguranca: null, senha: "nova-senha" }} numero={2} />,
+  );
   expect(lerCampos()).toEqual([
     ["Rede", ["Nova"]],
     ["Senha", ["nova-senha"]],
   ]);
   expect(obterNotas()).toHaveLength(0);
-  await clicarEm(obterBotao("Nova"));
+  await clicarEm(obterBotao("Nova", 2));
   expect(writeText.mock.calls).toEqual([["nova-senha"]]);
 
-  rerender(<ResultadoWifi dados={{ rede: "Outra", seguranca: "WEP", senha: null }} />);
+  rerender(<ResultadoWifi dados={{ rede: "Outra", seguranca: "WEP", senha: null }} numero={2} />);
   expect(lerCampos()).toEqual([
     ["Rede", ["Outra"]],
     ["Segurança", ["WEP"]],
