@@ -2,6 +2,7 @@
 
 // Endereços relativos: o frontend e a API ficam no mesmo domínio.
 export const ROTA_LEITURA_TEXTO = "/api/leituras/texto";
+export const ROTA_LEITURA_TEXTOS = "/api/leituras/textos";
 export const ROTA_LEITURA_IMAGEM = "/api/leituras/imagem";
 
 // Os formatos, tipos e limites abaixo espelham `src/config/constants.py`: altere os dois juntos.
@@ -32,8 +33,22 @@ export const LIMITE_PIXELS_IMAGEM = 64_000_000;
 // A API conta caracteres Unicode; `.length` conta unidades UTF-16. Compare com `[...texto].length`.
 export const LIMITE_CARACTERES_TEXTO = 7_089;
 
+export const LIMITE_CODIGOS_ENVIO = 50;
+
 // Valor inicial, a ajustar em aparelhos reais.
 export const INTERVALO_LEITURA_CAMERA_MS = 200;
+
+// A leitura conclui após este tempo sem código novo. Valor inicial, a ajustar em aparelhos reais.
+export const ESPERA_SEM_CODIGO_NOVO_MS = 1_000;
+
+// Em aparelhos lentos, a espera sozinha poderia terminar depois de um único quadro.
+export const MINIMO_QUADROS_SEM_CODIGO_NOVO = 2;
+
+// Contado do primeiro código confirmado; vale mesmo que ainda apareçam códigos novos.
+export const TETO_LEITURA_MS = 5_000;
+
+// Mais sujeitos a leituras falsas: só valem depois de aparecer em dois quadros.
+export const FORMATOS_COM_CONFIRMACAO: readonly FormatoCodigo[] = ["itf", "code_39"];
 
 // Preferência, não exigência: a câmera pode entregar outra resolução.
 export const RESOLUCAO_DESEJADA_CAMERA = { largura: 1920, altura: 1080 } as const;
