@@ -29,12 +29,18 @@ function capturarQuadro(video: HTMLVideoElement, canvas: HTMLCanvasElement): Ima
   return contexto.getImageData(0, 0, largura, altura);
 }
 
+function descreverAndamento(quantidade: number) {
+  if (quantidade === 0) return "Aponte a câmera para o código.";
+  return quantidade === 1 ? "1 código encontrado." : `${quantidade} códigos encontrados.`;
+}
+
 const esperarIntervalo = () =>
   new Promise((resolver) => setTimeout(resolver, INTERVALO_LEITURA_CAMERA_MS));
 
 export function TelaCamera({ aoLer, aoEnviarImagem }: Props) {
   const { estado, iniciar, parar } = useCamera();
   const [leitura, setLeitura] = useState<Leitura>("lendo");
+  const [quantidade, setQuantidade] = useState(0);
   const [tentativa, setTentativa] = useState(0);
   const refVideo = useRef<HTMLVideoElement>(null);
   const refBotaoCamera = useRef<HTMLButtonElement>(null);
@@ -82,11 +88,13 @@ export function TelaCamera({ aoLer, aoEnviarImagem }: Props) {
             codigos,
             performance.now(),
           );
+          const mudouQuantidade = confirmados.length !== refConfirmados.current.length;
           refConfirmados.current = confirmados;
           if (deveConcluir) {
             setLeitura("concluida");
             return;
           }
+          if (mudouQuantidade) setQuantidade(confirmados.length);
         }
       } catch {
         // Pausar o vídeo antes de ele começar também rejeita `play()`; nesse caso, não há falha.
@@ -110,16 +118,21 @@ export function TelaCamera({ aoLer, aoEnviarImagem }: Props) {
     };
   }, [lendo, stream]);
 
+  function recomecarLeitura() {
+    setLeitura("lendo");
+    setQuantidade(0);
+  }
+
   function ligarCamera() {
     setTentativa((anterior) => anterior + 1);
-    setLeitura("lendo");
+    recomecarLeitura();
     void iniciar();
   }
 
   function lerDeNovo() {
     // Este botão some ao retomar a leitura, e o foco se perderia.
     refBotaoCamera.current?.focus();
-    setLeitura("lendo");
+    recomecarLeitura();
   }
 
   return (
@@ -135,7 +148,8 @@ export function TelaCamera({ aoLer, aoEnviarImagem }: Props) {
         <p>Inicie a câmera para ler um QR Code ou código de barras.</p>
       )}
       {estado.situacao === "iniciando" && <p>Permita o uso da câmera, se o navegador pedir.</p>}
-      {lendo && <p>Aponte a câmera para o código.</p>}
+      {/* O mesmo elemento recebe a instrução e o contador, para que a mudança seja anunciada. */}
+      {lendo && <p aria-live="polite">{descreverAndamento(quantidade)}</p>}
       {stream && leitura === "concluida" && <p>Leitura pausada.</p>}
       {stream && leitura === "falha" && (
         <p className="aviso" role="alert">
