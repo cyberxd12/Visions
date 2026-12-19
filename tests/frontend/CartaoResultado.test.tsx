@@ -23,10 +23,12 @@ vi.mock("../../frontend/src/camera/TelaCamera", () => ({
   },
 }));
 
-// O `App` envia cada código lido; a resposta simulada evita a rede.
+// O `App` envia os códigos lidos; a resposta simulada evita a rede.
 vi.mock("../../frontend/src/api/cliente", async (importarOriginal) => ({
   ...(await importarOriginal<typeof import("../../frontend/src/api/cliente")>()),
-  enviarTexto: vi.fn(async (codigo: CodigoLido) => [{ ...codigo, tipo: "texto", dados: null }]),
+  enviarTextos: vi.fn(async (codigos: CodigoLido[]) =>
+    codigos.map((codigo) => ({ ...codigo, tipo: "texto", dados: null })),
+  ),
 }));
 
 const COPIADO = "Conteúdo copiado.";
