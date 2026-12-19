@@ -8,6 +8,10 @@ Leitor de QR Code e código de barras que funciona no navegador, pela câmera ou
 
 **Acesse:** https://vision-five-eta.vercel.app
 
+<p align="center">
+  <img width="400" height="760" alt="Prévia do Visions em uso" src="https://github.com/user-attachments/assets/182bade8-bcd0-4273-adb7-ebdeb4082bed">
+</p>
+
 ## O que faz
 
 - Lê pela câmera do celular ou do computador, ou a partir de uma imagem JPEG, PNG ou WebP.
