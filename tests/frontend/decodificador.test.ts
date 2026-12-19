@@ -52,6 +52,30 @@ function desenhar(modulos: string[]): ImageData {
   return { data, width, height, colorSpace: "srgb" } as ImageData;
 }
 
+/** Desenha barras com 2 pixels por módulo e gira o quadro, como uma foto torta. */
+function desenharInclinado(barras: string, altura: number, graus: number): ImageData {
+  const ESCALA_INCLINADO = 2;
+  const largura = barras.length * ESCALA_INCLINADO;
+  const seno = Math.sin((graus * Math.PI) / 180);
+  const cosseno = Math.cos((graus * Math.PI) / 180);
+  const width = Math.ceil(largura * cosseno + altura * seno) + 2 * MARGEM;
+  const height = Math.ceil(largura * seno + altura * cosseno) + 2 * MARGEM;
+  const data = new Uint8ClampedArray(width * height * 4).fill(255);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      // Posição do pixel no desenho original, girando em torno do centro.
+      const dx = x + 0.5 - width / 2;
+      const dy = y + 0.5 - height / 2;
+      const coluna = Math.floor((dx * cosseno - dy * seno + largura / 2) / ESCALA_INCLINADO);
+      const linha = dx * seno + dy * cosseno + altura / 2;
+      if (linha >= 0 && linha < altura && barras[coluna] === "1") {
+        data.fill(0, (y * width + x) * 4, (y * width + x) * 4 + 3);
+      }
+    }
+  }
+  return { data, width, height, colorSpace: "srgb" } as ImageData;
+}
+
 /** Empilha dois quadros sobre um fundo branco. */
 function empilhar(acima: ImageData, abaixo: ImageData): ImageData {
   const width = Math.max(acima.width, abaixo.width);
@@ -79,6 +103,8 @@ function obterCaso(nome: string): CasoReferencia {
 
 const qrCode = obterCaso("QR Code");
 const ean13 = obterCaso("EAN-13");
+const itfBoleto = obterCaso("ITF com 44 dígitos");
+const itfRecusado = obterCaso("ITF com 8 dígitos, tamanho não aceito");
 
 const buscar = vi.fn<typeof fetch>();
 let decodificarQuadro: (quadro: ImageData) => Promise<CodigoLido[]>;
@@ -127,6 +153,22 @@ test("lê dois códigos no mesmo quadro", async () => {
   expect(codigos).toEqual(
     expect.arrayContaining([...qrCode.esperado, ...ean13.esperado]),
   );
+});
+
+test("ITF recusado não afeta o outro código do quadro", async () => {
+  const quadro = empilhar(desenhar(itfRecusado.modulos), desenhar(ean13.modulos));
+
+  expect(await decodificarQuadro(quadro)).toEqual(ean13.esperado);
+});
+
+// Sem o filtro, a biblioteca devolve pedaços do código nos dois quadros, inclusive de 14 dígitos.
+test.each([
+  { situacao: "só pedaços", altura: 80, graus: 12, esperado: [] },
+  { situacao: "completo e pedaços", altura: 200, graus: 12, esperado: itfBoleto.esperado },
+])("boleto inclinado não devolve pedaços: $situacao", async ({ altura, graus, esperado }) => {
+  const quadro = desenharInclinado(itfBoleto.modulos[0], altura, graus);
+
+  expect(await decodificarQuadro(quadro)).toEqual(esperado);
 });
 
 test("pede o leitor uma só vez, ao próprio app, mesmo com chamadas simultâneas", async () => {

@@ -9,7 +9,7 @@ import {
 } from "zxing-wasm/reader";
 import enderecoLeitor from "zxing-wasm/reader/zxing_reader.wasm?url";
 
-import type { FormatoCodigo } from "../config";
+import { TAMANHO_ITF_BOLETO, TAMANHO_ITF_CAIXA, type FormatoCodigo } from "../config";
 
 export type CodigoLido = { texto: string; formato: FormatoCodigo };
 
@@ -66,9 +66,34 @@ function converterCodigo({ format, symbology, text, extra }: ReadResult): Codigo
   return { texto: text, formato };
 }
 
-/** Lê os códigos do quadro; sem código, devolve lista vazia. Rejeita se o leitor não carregar. */
+/** Confere o último dígito pelo cálculo GS1, com pesos 3 e 1 alternados a partir do primeiro. */
+function temDigitoVerificadorValido(texto: string): boolean {
+  // O último dígito fica com peso 1, e por isso a soma completa é múltipla de 10.
+  const soma = [...texto].reduce(
+    (total, digito, posicao) => total + Number(digito) * (posicao % 2 === 0 ? 3 : 1),
+    0,
+  );
+  return soma % 10 === 0;
+}
+
+/**
+ * Confere o tamanho do ITF e, no de caixa, o dígito verificador; os outros formatos são sempre
+ * aceitos. Segue a mesma regra de `src/core/decodificador.py`: altere os dois juntos.
+ */
+function ehCodigoAceito({ texto, formato }: CodigoLido): boolean {
+  if (formato !== "itf") return true;
+
+  // Um ITF inclinado pode ser lido em pedaços que parecem códigos inteiros, inclusive de 14 dígitos.
+  if (texto.length === TAMANHO_ITF_CAIXA) return temDigitoVerificadorValido(texto);
+  return texto.length === TAMANHO_ITF_BOLETO;
+}
+
+/**
+ * Lê os códigos do quadro, sem os ITF que parecem pedaços de outro código. Se não restar nenhum,
+ * devolve lista vazia. Rejeita se o leitor não carregar.
+ */
 export async function decodificarQuadro(quadro: ImageData): Promise<CodigoLido[]> {
   await carregarLeitor();
   const codigos = await readBarcodes(quadro, OPCOES_LEITURA);
-  return codigos.map(converterCodigo);
+  return codigos.map(converterCodigo).filter(ehCodigoAceito);
 }

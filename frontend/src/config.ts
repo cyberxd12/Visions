@@ -19,6 +19,10 @@ export const FORMATOS_CODIGO = [
 
 export type FormatoCodigo = (typeof FORMATOS_CODIGO)[number];
 
+// Únicos tamanhos de ITF aceitos, em dígitos. O de caixa exige também o dígito verificador.
+export const TAMANHO_ITF_CAIXA = 14;
+export const TAMANHO_ITF_BOLETO = 44;
+
 export const TIPOS_IMAGEM_ACEITOS = ["image/jpeg", "image/png", "image/webp"] as const;
 
 export const LIMITE_BYTES_IMAGEM = 4 * 1024 * 1024;

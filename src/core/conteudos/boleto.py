@@ -3,10 +3,11 @@
 import re
 from itertools import cycle
 
+from src.config.constants import TAMANHO_ITF_BOLETO
 from src.core.modelos import DadosBoleto
 
 # `[0-9]` em vez de `\d`, que aceita dígitos Unicode.
-_CODIGO = re.compile(r"[0-9]{44}")
+_CODIGO = re.compile(rf"[0-9]{{{TAMANHO_ITF_BOLETO}}}")
 _INICIO_CONTA_CONSUMO = "8"
 _POSICAO_DIGITO_GERAL_BANCARIO = 4
 _POSICAO_DIGITO_GERAL_CONSUMO = 3
@@ -42,7 +43,7 @@ def _montar_linha_consumo(codigo: str) -> str | None:
     digito_geral, outros = _separar_digito_geral(codigo, _POSICAO_DIGITO_GERAL_CONSUMO)
     if digito_geral != calcular_digito(outros):
         return None
-    blocos = (codigo[inicio : inicio + 11] for inicio in range(0, 44, 11))
+    blocos = (codigo[inicio : inicio + 11] for inicio in range(0, TAMANHO_ITF_BOLETO, 11))
     return "".join(bloco + calcular_digito(bloco) for bloco in blocos)
 
 

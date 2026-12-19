@@ -79,6 +79,8 @@ test.each([
   "LIMITE_BYTES_IMAGEM",
   "LIMITE_PIXELS_IMAGEM",
   "LIMITE_CARACTERES_TEXTO",
+  "TAMANHO_ITF_CAIXA",
+  "TAMANHO_ITF_BOLETO",
 ] as const)("%s é igual ao da API", (nome) => {
   expect(config[nome]).toBe(extrairNumero(nome));
 });

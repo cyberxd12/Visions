@@ -1,11 +1,18 @@
 """Abertura segura das imagens enviadas e leitura dos códigos, somente em memória."""
 
 from io import BytesIO
+from itertools import cycle
 
 import zxingcpp
 from PIL import Image, ImageOps
 
-from src.config.constants import LIMITE_PIXELS_IMAGEM, FormatoCodigo, TipoImagem
+from src.config.constants import (
+    LIMITE_PIXELS_IMAGEM,
+    TAMANHO_ITF_BOLETO,
+    TAMANHO_ITF_CAIXA,
+    FormatoCodigo,
+    TipoImagem,
+)
 from src.core.modelos import CodigoDecodificado, ErroImagemInvalida
 
 # O Pillow identifica os formatos pelo subtipo MIME em maiúsculas.
@@ -34,17 +41,19 @@ def decodificar_imagem(conteudo: bytes) -> list[CodigoDecodificado]:
     """Lê os códigos da imagem, sem remover repetidos.
 
     A biblioteca, porém, pode fundir códigos de barras iguais e próximos.
+    Códigos ITF só são aceitos com 44 dígitos ou com 14 e dígito verificador válido.
 
-    Devolve lista vazia se não houver código e gera `ErroImagemInvalida` se o
+    Devolve lista vazia se não restar nenhum código e gera `ErroImagemInvalida` se o
     conteúdo não puder ser lido como imagem aceita.
     """
-    codigos = zxingcpp.read_barcodes(
+    lidos = zxingcpp.read_barcodes(
         abrir_imagem(conteudo),
         formats=tuple(_FORMATOS_ZXING),
         # O modo padrão troca caracteres de controle por marcas como "<LF>".
         text_mode=zxingcpp.TextMode.Plain,
     )
-    return [_converter_codigo(codigo) for codigo in codigos]
+    codigos = [_converter_codigo(codigo) for codigo in lidos]
+    return [codigo for codigo in codigos if _deve_aceitar(codigo)]
 
 
 def abrir_imagem(conteudo: bytes) -> Image.Image:
@@ -95,3 +104,21 @@ def _converter_codigo(codigo: zxingcpp.Barcode) -> CodigoDecodificado:
         return CodigoDecodificado(codigo.text[1:], FormatoCodigo.UPC_A)
 
     return CodigoDecodificado(codigo.text, formato)
+
+
+def _deve_aceitar(codigo: CodigoDecodificado) -> bool:
+    """Aceita ITF só de boleto ou de caixa com dígito verificador válido; o resto, sempre."""
+    if codigo.formato is not FormatoCodigo.ITF:
+        return True
+    # Um ITF inclinado pode ser lido em pedaços que parecem códigos inteiros. O dígito
+    # verificador recusa a maioria dos pedaços que têm o tamanho do código de caixa.
+    if len(codigo.texto) == TAMANHO_ITF_CAIXA:
+        return _tem_digito_gs1_valido(codigo.texto)
+    return len(codigo.texto) == TAMANHO_ITF_BOLETO
+
+
+def _tem_digito_gs1_valido(digitos: str) -> bool:
+    """Confere o dígito verificador do ITF-14, com pesos 3 e 1 a partir do primeiro dígito."""
+    # O verificador é o último dígito, tem peso 1 e completa a soma até um múltiplo de 10.
+    soma = sum(int(digito) * peso for digito, peso in zip(digitos, cycle((3, 1))))
+    return soma % 10 == 0

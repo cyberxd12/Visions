@@ -19,6 +19,8 @@ PRETO = (0, 0, 0)
 BRANCO = (255, 255, 255)
 TAMANHO = (64, 32)
 
+# Nenhum trecho de 14 dígitos seguidos deste número tem dígito verificador GS1 válido. Em outros
+# números, um pedaço pode passar por acaso, o que é uma limitação conhecida.
 ITF_44_DIGITOS = "1234567890" * 4 + "1234"
 
 # Formato gerado, texto codificado, texto esperado e formato esperado.
@@ -28,7 +30,7 @@ CASOS_POR_FORMATO = [
     ("EAN8", "96385074", "96385074", FormatoCodigo.EAN_8),
     ("UPCA", "012345678905", "012345678905", FormatoCodigo.UPC_A),
     ("UPCE", "01234565", "01234565", FormatoCodigo.UPC_E),
-    ("ITF", "12345678", "12345678", FormatoCodigo.ITF),
+    ("ITF", "07891234567895", "07891234567895", FormatoCodigo.ITF),
     ("Code128", "Lote-123", "Lote-123", FormatoCodigo.CODE_128),
     ("Code39", "ABC-123", "ABC-123", FormatoCodigo.CODE_39),
 ]
@@ -341,6 +343,37 @@ def test_le_codigo_levemente_inclinado(
     )
 
     assert ler_campos(gerar_bytes(imagem, "PNG")) == [(texto_esperado, formato_esperado)]
+
+
+def test_itf_recusado_nao_afeta_o_codigo_ao_lado() -> None:
+    imagem = juntar_imagens(gerar_codigo("12345678", "ITF"), gerar_codigo("7891234567895", "EAN13"))
+
+    assert ler_campos(gerar_bytes(imagem, "PNG")) == [("7891234567895", FormatoCodigo.EAN_13)]
+
+
+@pytest.mark.parametrize(
+    ("altura", "angulo", "esperado"),
+    [
+        pytest.param(80, 12, [], id="so_pedacos"),
+        pytest.param(120, 15, [], id="so_pedacos_barras_medias"),
+        pytest.param(200, 18, [], id="so_pedacos_barras_altas"),
+        pytest.param(200, 12, [(ITF_44_DIGITOS, FormatoCodigo.ITF)], id="completo_e_pedacos"),
+    ],
+)
+def test_boleto_inclinado_nao_devolve_pedacos(
+    altura: int, angulo: int, esperado: list[tuple[str, FormatoCodigo]]
+) -> None:
+    codigo = zxingcpp.create_barcode(ITF_44_DIGITOS, zxingcpp.BarcodeFormat.ITF)
+    barras = Image.fromarray(codigo.to_image(scale=2))
+    barras = barras.resize((barras.width, altura), Image.Resampling.NEAREST)
+    imagem = ImageOps.expand(barras, border=40, fill=255).rotate(
+        angulo, Image.Resampling.NEAREST, expand=True, fillcolor=255
+    )
+    # Controle: sem o filtro, a biblioteca devolve pedaços, inclusive de 14 dígitos.
+    lidos = zxingcpp.read_barcodes(imagem, formats=zxingcpp.BarcodeFormat.ITF)
+    assert 14 in {len(codigo.text) for codigo in lidos}
+
+    assert ler_campos(gerar_bytes(imagem, "PNG")) == esperado
 
 
 def test_le_codigo_com_orientacao_exif() -> None:
