@@ -229,6 +229,28 @@ def test_imagem_interpretada(cliente: TestClient, formato: str, tipo: str) -> No
     }
 
 
+@pytest.mark.parametrize("rota", [ROTA_TEXTO, ROTA_IMAGEM])
+def test_leitura_com_sucesso_nao_registra_o_conteudo(
+    cliente: TestClient,
+    rota: str,
+    conferir_log_sem_segredo: Callable[[], None],
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    texto = f"WIFI:T:WPA;S:Rede Fictícia;P:{SEGREDO};;"
+
+    if rota == ROTA_TEXTO:
+        resposta = cliente.post(rota, json={"texto": texto, "formato": "qr_code"})
+    else:
+        resposta = enviar_imagem(cliente, gerar_bytes(gerar_codigo(texto)))
+
+    assert resposta.status_code == 200
+    assert resposta.json()["leituras"][0]["dados"]["senha"] == SEGREDO
+    conferir_log_sem_segredo()
+    # Na hospedagem, a saída do processo também vai para o log.
+    saida = capfd.readouterr()
+    assert SEGREDO not in saida.out + saida.err
+
+
 def test_imagem_com_dois_codigos(cliente: TestClient) -> None:
     qr_code, boleto = gerar_codigo("Olá, São João!"), gerar_codigo(BOLETO, "ITF")
     imagem = Image.new(

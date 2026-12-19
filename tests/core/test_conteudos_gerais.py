@@ -32,6 +32,7 @@ def ler_link(texto: str) -> tuple[str, str, str | None] | None:
         pytest.param(f"https://{ROTULO_63}.test", f"{ROTULO_63}.test", id="rotulo_com_63"),
         pytest.param("https://banco.com@golpe.com", "golpe.com", id="usuario_falso"),
         pytest.param("https://banco.com:senha@golpe.com:443/a", "golpe.com", id="senha_falsa"),
+        pytest.param("https://a@banco.com@golpe.com", "golpe.com", id="duas_arrobas"),
         pytest.param("https://golpe。com", "golpe.com", id="ponto_ideografico"),
         pytest.param("http://192.0.2.10:8080/a", "192.0.2.10", id="ipv4"),
         pytest.param("http://[::1]/a", "[::1]", id="ipv6"),
@@ -60,8 +61,9 @@ def test_link_perde_os_espacos_das_pontas() -> None:
         pytest.param(
             "https://b\u0430nco.com", "b\u0430nco.com", "xn--bnco-53d.com", id="homografo"
         ),
-        # O navegador usa "σ" no fim da palavra, e não "ς".
-        pytest.param("https://ΟΔΟΣ.gr", "οδοσ.gr", "xn--pxavbq.gr", id="sigma_final"),
+        # O navegador usa "σ" no fim da palavra, e não "ς". O hífen é necessário: antes de
+        # ".gr", o `lower()` do Python não considera que a palavra terminou.
+        pytest.param("https://ΟΔΟΣ-1.gr", "οδοσ-1.gr", "xn---1-k9b7bby.gr", id="sigma_final"),
     ],
 )
 def test_link_internacional_traz_o_punycode(endereco: str, dominio: str, punycode: str) -> None:
@@ -75,6 +77,7 @@ def test_link_internacional_traz_o_punycode(endereco: str, dominio: str, punycod
         pytest.param("javascript://exemplo.test/%0Aalert(1)", id="javascript_com_dominio"),
         pytest.param("data:text/html,<b>oi</b>", id="data"),
         pytest.param("ftp://exemplo.test/a", id="ftp"),
+        pytest.param("file://exemplo.test/a", id="file"),
         pytest.param("texto comum", id="texto"),
         pytest.param("exemplo.test", id="sem_esquema"),
         pytest.param("", id="vazio"),
@@ -296,6 +299,7 @@ def test_contato_completo(texto: str) -> None:
         pytest.param(r"FN:Ana\\Silva", r"Ana\Silva", id="barra_invertida"),
         pytest.param(r"FN:Ana\\nSilva", r"Ana\nSilva", id="barra_escapada_antes_de_n"),
         pytest.param(r"FN:Ana\nSilva", "Ana Silva", id="quebra_vira_espaco"),
+        pytest.param("FN:Ana\u2028Silva", "Ana\u2028Silva", id="separador_unicode_no_valor"),
     ],
 )
 def test_contato_le_o_nome(linha: str, nome: str) -> None:
@@ -321,6 +325,14 @@ def test_contato_le_o_nome(linha: str, nome: str) -> None:
         ),
         pytest.param(
             "FN;CHARSET=ISO-8859-99;QUOTED-PRINTABLE:Jos=C3=A9", "José", id="charset_inexistente"
+        ),
+        # O segundo byte de "ア" é a letra "A", que não vem codificada.
+        pytest.param(
+            "FN;CHARSET=SHIFT_JIS;QUOTED-PRINTABLE:=83A", "ア", id="byte_com_letra_ascii"
+        ),
+        # Em UTF-7, o valor viraria um surrogate isolado.
+        pytest.param(
+            "FN;CHARSET=UTF-7;QUOTED-PRINTABLE:+2AA-", "+2AA-", id="charset_fora_da_lista"
         ),
         pytest.param("FN;QUOTED-PRINTABLE:Jos=FF Silva", "Jos\ufffd Silva", id="bytes_invalidos"),
     ],

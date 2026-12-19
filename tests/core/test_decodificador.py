@@ -57,9 +57,9 @@ def forjar_png(largura: int, altura: int) -> bytes:
     return b"\x89PNG\r\n\x1a\n" + bloco(b"IHDR", cabecalho) + bloco(b"IDAT", b"")
 
 
-def cortar_jpeg() -> bytes:
-    """Gera um JPEG interrompido antes do fim dos pixels."""
-    conteudo = gerar_bytes(Image.effect_noise((128, 128), 80), "JPEG")
+def cortar_imagem(formato: str) -> bytes:
+    """Gera uma imagem interrompida antes do fim dos pixels."""
+    conteudo = gerar_bytes(Image.effect_noise((128, 128), 80), formato)
     return conteudo[: len(conteudo) // 2]
 
 
@@ -157,7 +157,9 @@ def test_transparencia_vira_branco_e_preserva_preto(modo: str) -> None:
         pytest.param(b"", id="vazio"),
         pytest.param("isto não é uma imagem".encode(), id="texto"),
         pytest.param(gerar_bytes(imagem_branca(), "GIF"), id="gif"),
-        pytest.param(cortar_jpeg(), id="jpeg_cortado"),
+        pytest.param(cortar_imagem("JPEG"), id="jpeg_cortado"),
+        pytest.param(cortar_imagem("PNG"), id="png_cortado"),
+        pytest.param(cortar_imagem("WEBP"), id="webp_cortado"),
         pytest.param(corromper_png(), id="png_corrompido"),
     ],
 )
@@ -314,7 +316,7 @@ def test_codigos_iguais_em_posicoes_distintas_sao_mantidos(
     assert campos == [("repetido", formato_esperado)] * 2
 
 
-@pytest.mark.parametrize("angulo", [90, 180, 270])
+@pytest.mark.parametrize("angulo", [15, 90, 180, 270])
 @pytest.mark.parametrize(
     ("formato_gerado", "formato_esperado"),
     [("QRCode", FormatoCodigo.QR_CODE), ("Code128", FormatoCodigo.CODE_128)],
@@ -322,9 +324,23 @@ def test_codigos_iguais_em_posicoes_distintas_sao_mantidos(
 def test_le_codigo_girado(
     formato_gerado: str, formato_esperado: FormatoCodigo, angulo: int
 ) -> None:
-    imagem = gerar_codigo("girado", formato_gerado).rotate(angulo, expand=True)
+    imagem = gerar_codigo("girado", formato_gerado).rotate(angulo, expand=True, fillcolor=255)
 
     assert ler_campos(gerar_bytes(imagem, "PNG")) == [("girado", formato_esperado)]
+
+
+@pytest.mark.parametrize(
+    ("formato_gerado", "texto", "texto_esperado", "formato_esperado"),
+    [pytest.param(*caso, id=caso[-1].value) for caso in CASOS_POR_FORMATO],
+)
+def test_le_codigo_levemente_inclinado(
+    formato_gerado: str, texto: str, texto_esperado: str, formato_esperado: FormatoCodigo
+) -> None:
+    imagem = gerar_codigo(texto, formato_gerado).rotate(
+        3, Image.Resampling.BICUBIC, expand=True, fillcolor=255
+    )
+
+    assert ler_campos(gerar_bytes(imagem, "PNG")) == [(texto_esperado, formato_esperado)]
 
 
 def test_le_codigo_com_orientacao_exif() -> None:
