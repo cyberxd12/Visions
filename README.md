@@ -65,8 +65,8 @@ Você precisa de Python 3.14 e de Node.js 22.22.2, 24.15 ou 26, ou mais recente 
 No Windows (PowerShell):
 
 ```powershell
-git clone https://github.com/cyberxd12/leitor-QrCode.git
-cd leitor-QrCode
+git clone https://github.com/cyberxd12/Visions.git
+cd Visions
 py -3.14 -m venv .venv
 .venv\Scripts\Activate.ps1
 pip install -r requirements.txt
@@ -77,8 +77,8 @@ Copy-Item .env.example .env
 No Linux ou macOS:
 
 ```bash
-git clone https://github.com/cyberxd12/leitor-QrCode.git
-cd leitor-QrCode
+git clone https://github.com/cyberxd12/Visions.git
+cd Visions
 python3.14 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
