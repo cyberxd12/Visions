@@ -160,3 +160,7 @@ O projeto é publicado na Vercel, com o frontend e a API no mesmo domínio. A co
 ## Licença
 
 [MIT](LICENSE)
+
+## Feito por
+
+Luiz Felipe A. santos
